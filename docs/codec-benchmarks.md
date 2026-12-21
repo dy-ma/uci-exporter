@@ -1,8 +1,7 @@
 # Phase 7 telemetry format comparison
 
-The proxy now sends [binary schema 2](design.md#binary-schema-2) on
-its existing Unix datagram socket. Upgrade `serve` first so it can
-read both the old and new formats. The CLI, UCI stream, queue capacity,
+The proxy and `serve` now use only [binary schema 2](design.md#binary-schema-2)
+on their Unix datagram socket. The CLI, UCI stream, queue capacity,
 nonblocking send policy and Prometheus contract are unchanged.
 
 **The main benefit was fewer missed measurements under sustained
@@ -26,12 +25,13 @@ Encoding took 852 ns for JSON and 25 ns for binary, both with zero
 allocations per operation. Binary decoding copies the two labels into
 one owned string and stores any numeric observations together.
 
-The optimized JSON alternative is benchmark-only. It decodes into
-a struct, validates the values and re-encodes to check for an exact
-match with the old sender's canonical output. Other spellings fall
-back to the original strict reader. This retains duplicate-key,
-required-field and null checks. Production uses the original reader
-for legacy JSON and the binary decoder for new packets.
+The optimized JSON alternative decoded into a struct, validated the
+values and re-encoded the result to check for an exact match with the
+old sender's canonical output. Other spellings fell back to the original
+strict reader to retain duplicate-key, required-field and null checks.
+
+Commit `e7878b3` contains the three-way codec benchmark. On the current
+branch these commands benchmark and fuzz only the binary format.
 
 ```sh
 go test -run '^$' -bench '^BenchmarkCodec$' -benchtime=50000x -count=3 -benchmem ./internal/ipc

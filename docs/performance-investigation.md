@@ -188,9 +188,10 @@ full path. `main_*` and `sidecar_*` are cgroup deltas. `user_us` and
 context switches. Timing columns use nanoseconds unless labeled
 otherwise. Blank cells are inapplicable.
 
-To check the collector decoder separately, run the allocation benchmark
-with minimal and full search events.
+To check the current binary decoder separately, run the allocation
+benchmark with minimal and full search events. The original JSON
+benchmark is available as `BenchmarkDecode` at commit `ee43f9e`.
 
 ```sh
-go test -run '^$' -bench '^BenchmarkDecode$' -benchmem ./internal/ipc
+go test -run '^$' -bench '^BenchmarkCodec$/^decode$' -benchmem ./internal/ipc
 ```

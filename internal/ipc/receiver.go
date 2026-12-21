@@ -1,15 +1,11 @@
 package ipc
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"syscall"
-	"unicode/utf8"
 )
 
 // Receiver owns a datagram endpoint in a trusted, private directory.
@@ -67,57 +63,4 @@ func (r *Receiver) Receive(record func(Event)) error {
 			record(e)
 		}
 	}
-}
-
-// Decode accepts binary summaries and JSON from older proxies.
-func Decode(data []byte) (Event, bool) {
-	if len(data) > 0 && data[0] == magic[0] {
-		return decodeBinary(data)
-	}
-	return decodeJSON(data)
-}
-
-// Decode only the flat v1 schema. Require every non-optional field even
-// when its zero value would otherwise be a valid measurement.
-func decodeJSON(data []byte) (Event, bool) {
-	if len(data) > MaxDatagram || !utf8.Valid(data) {
-		return Event{}, false
-	}
-	d := json.NewDecoder(bytes.NewReader(data))
-	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
-		return Event{}, false
-	}
-	var e Event
-	fields := map[string]any{
-		"schema": &e.Schema, "engine": &e.Engine, "version": &e.Version,
-		"mode": &e.Mode, "outcome": &e.Outcome, "elapsed_ns": &e.ElapsedNS,
-		"depth": &e.Depth, "nodes": &e.Nodes, "time_ms": &e.TimeMS, "dropped": &e.Dropped,
-	}
-	var raw json.RawMessage
-	for d.More() {
-		key, err := d.Token()
-		name, ok := key.(string)
-		if err != nil || !ok || fields[name] == nil {
-			return Event{}, false
-		}
-		if d.Decode(&raw) != nil || bytes.Equal(raw, []byte("null")) || json.Unmarshal(raw, fields[name]) != nil {
-			return Event{}, false
-		}
-		delete(fields, name) // reject duplicate keys
-	}
-	if tok, err := d.Token(); err != nil || tok != json.Delim('}') {
-		return Event{}, false
-	}
-	if _, err := d.Token(); err != io.EOF {
-		return Event{}, false
-	}
-	delete(fields, "depth")
-	delete(fields, "nodes")
-	delete(fields, "time_ms")
-	if len(fields) != 0 || e.Schema != SchemaJSON || !validLabel(e.Engine) || !validLabel(e.Version) ||
-		(e.Mode != "normal" && e.Mode != "ponder") ||
-		(e.Outcome != "completed" && e.Outcome != "aborted") || e.ElapsedNS < 0 {
-		return Event{}, false
-	}
-	return e, true
 }

@@ -115,6 +115,19 @@ func TestServeEndToEnd(t *testing.T) {
 	if body := c.scrape(t); body != "" {
 		t.Fatalf("startup metrics %q", body)
 	}
+	// A truncated packet and a formerly valid JSON event must leave the
+	// counters untouched. The first real search checks both exact totals.
+	conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: path, Net: "unixgram"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	const legacy = `{"schema":1,"engine":"fixture","version":"v1","mode":"normal","outcome":"completed","elapsed_ns":25000000,"depth":3,"nodes":8318,"time_ms":20,"dropped":0}`
+	for _, packet := range []string{"UCI\x02", legacy + "\n"} {
+		if _, err := conn.Write([]byte(packet)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	const fixture = "../../testdata/search.uci"
 	want, err := os.ReadFile(fixture)
 	if err != nil {
@@ -154,20 +167,6 @@ func TestServeEndToEnd(t *testing.T) {
 		}
 	}
 	c.expect(t, "v1", 16)
-	// During an upgrade, v1 JSON and v2 binary proxies can share a socket.
-	// The engine version label is independent of the packet schema.
-	conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: path, Net: "unixgram"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	const legacy = `{"schema":1,"engine":"fixture","version":"v1","mode":"normal","outcome":"completed","elapsed_ns":25000000,"depth":3,"nodes":8318,"time_ms":20,"dropped":0}`
-	for _, packet := range []string{"UCI\x02", legacy + "\n"} {
-		if _, err := conn.Write([]byte(packet)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	c.expect(t, "v1", 17)
 	c.stop(t)
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("socket still present: %v", err)

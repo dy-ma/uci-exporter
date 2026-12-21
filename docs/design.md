@@ -171,15 +171,6 @@ packets and trailing data. The labels come only from configured flags.
 No raw lines, moves, positions, game IDs or engine arguments are sent.
 Use stable labels without secrets.
 
-### Upgrading from JSON
-
-Upgrade `serve` first. It accepts binary packets alongside the original
-schema 1 JSON objects, with or without a trailing newline, up to
-1,024 bytes. The JSON reader still rejects unknown schemas, duplicate
-or unexpected keys, null values and missing required fields. Older
-versions of `serve` discard binary packets. Roll back proxies first
-if downgrading. There is no negotiation or duplicate transmission.
-
 ### Socket ownership and loss
 
 Use a trusted directory where only the collector and intended senders

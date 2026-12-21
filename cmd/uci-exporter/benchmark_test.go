@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -176,8 +175,11 @@ func receivedSearches(b *testing.B, server *runningCollector, socket string) int
 	if err := c.SetWriteDeadline(deadline); err != nil {
 		b.Fatal(err)
 	}
-	marker := ipc.Event{Schema: ipc.SchemaJSON, Engine: "marker", Version: "end", Mode: "normal", Outcome: "completed"}
-	if err := json.NewEncoder(c).Encode(marker); err != nil {
+	// Minimal schema 2 packet with zero elapsed time and drops. Write it
+	// directly so a full socket cannot silently drop the benchmark marker.
+	const marker = "UCI\x02\x00\x06\x03" + "\x00\x00\x00\x00\x00\x00\x00\x00" +
+		"\x00\x00\x00\x00\x00\x00\x00\x00" + "markerend"
+	if _, err := c.Write([]byte(marker)); err != nil {
 		b.Fatal(err)
 	}
 	for time.Now().Before(deadline) {

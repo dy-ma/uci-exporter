@@ -179,7 +179,7 @@ func TestEventSizeBound(t *testing.T) {
 	s.Offer(uci.Summary{Elapsed: math.MaxInt64, Depth: v, Nodes: v, TimeMS: v})
 	packet := receive(t, c)
 	e, ok := Decode(packet)
-	if len(packet) != maxBinarySize || !ok || e.Engine != label || e.Version != label || e.Dropped != math.MaxUint64 {
+	if len(packet) != MaxDatagram || !ok || e.Engine != label || e.Version != label || e.Dropped != math.MaxUint64 {
 		t.Fatalf("largest event failed to round-trip: %+v", e)
 	}
 }

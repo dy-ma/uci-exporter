@@ -2,7 +2,6 @@ package ipc
 
 import (
 	"bytes"
-	"encoding/json"
 	"math"
 	"reflect"
 	"testing"
@@ -12,7 +11,7 @@ import (
 )
 
 func TestBinaryCombinations(t *testing.T) {
-	var buf [maxBinarySize]byte
+	var buf [MaxDatagram]byte
 	for flags := 0; flags < 32; flags++ {
 		s := uci.Summary{
 			Ponder: flags&1 != 0, Aborted: flags&2 != 0, Elapsed: math.MaxInt64,
@@ -23,7 +22,7 @@ func TestBinaryCombinations(t *testing.T) {
 		packet := encodeBinary(&buf, "mïsø", "開発", s, math.MaxUint64)
 		got, ok := Decode(packet)
 		clear(packet) // A receiver can immediately reuse its read buffer.
-		want := Event{Schema: SchemaBinary, Engine: "mïsø", Version: "開発", Mode: "normal",
+		want := Event{Engine: "mïsø", Version: "開発", Mode: "normal",
 			Outcome: "completed", ElapsedNS: math.MaxInt64, Dropped: math.MaxUint64}
 		if s.Ponder {
 			want.Mode = "ponder"
@@ -47,7 +46,7 @@ func TestBinaryCombinations(t *testing.T) {
 }
 
 func TestMalformedBinary(t *testing.T) {
-	var buf [maxBinarySize]byte
+	var buf [MaxDatagram]byte
 	packet := encodeBinary(&buf, "a", "b", uci.Summary{Nodes: uci.Value{Present: true}}, 0)
 	for n := range len(packet) {
 		if _, ok := Decode(packet[:n]); ok {
@@ -81,12 +80,12 @@ func TestMalformedBinary(t *testing.T) {
 }
 
 func FuzzBinary(f *testing.F) {
-	var buf [maxBinarySize]byte
+	var buf [MaxDatagram]byte
 	f.Add(bytes.Clone(encodeBinary(&buf, "a", "b", uci.Summary{}, 0)))
 	v := uci.Value{Number: math.MaxUint64, Present: true}
 	f.Add(bytes.Clone(encodeBinary(&buf, "miso", "test", uci.Summary{Depth: v, Nodes: v, TimeMS: v}, 1)))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		e, ok := decodeBinary(data)
+		e, ok := Decode(data)
 		if !ok {
 			return
 		}
@@ -98,80 +97,39 @@ func FuzzBinary(f *testing.F) {
 		}
 		s := uci.Summary{Ponder: e.Mode == "ponder", Aborted: e.Outcome == "aborted", Elapsed: time.Duration(e.ElapsedNS),
 			Depth: value(e.Depth), Nodes: value(e.Nodes), TimeMS: value(e.TimeMS)}
-		var out [maxBinarySize]byte
+		var out [MaxDatagram]byte
 		if !bytes.Equal(data, encodeBinary(&out, e.Engine, e.Version, s, e.Dropped)) {
 			t.Fatal("noncanonical binary event")
 		}
 	})
 }
 
-// The JSON comparison uses the old sender's exact spelling as a fast path.
-// Re-encoding catches duplicate, unknown, omitted and null fields. Anything
-// else goes through the existing strict decoder. This is benchmark-only.
-func canonicalJSON(data []byte) (Event, bool) {
-	var e Event
-	if len(data) <= MaxDatagram && json.Unmarshal(data, &e) == nil && e.Schema == SchemaJSON &&
-		validLabel(e.Engine) && validLabel(e.Version) && e.ElapsedNS >= 0 &&
-		(e.Mode == "normal" || e.Mode == "ponder") && (e.Outcome == "completed" || e.Outcome == "aborted") {
-		if canonical, err := json.Marshal(e); err == nil && bytes.Equal(bytes.TrimSpace(data), canonical) {
-			return e, true
-		}
-	}
-	return decodeJSON(data)
-}
-
 func BenchmarkCodec(b *testing.B) {
-	s := uci.Summary{Elapsed: 25 * time.Millisecond, Depth: uci.Value{Present: true, Number: 3},
+	search := uci.Summary{Elapsed: 25 * time.Millisecond, Depth: uci.Value{Present: true, Number: 3},
 		Nodes: uci.Value{Present: true, Number: 8318}, TimeMS: uci.Value{Present: true, Number: 20}}
-	var buf [maxBinarySize]byte
-	packet := encodeBinary(&buf, "miso", "51ee677", s, 0)
-	e, ok := Decode(packet)
-	if !ok {
-		b.Fatal("invalid binary")
-	}
-	e.Schema = SchemaJSON
-	legacy, err := json.Marshal(e)
-	if err != nil {
-		b.Fatal(err)
-	}
-	legacy = append(legacy, '\n')
+	var buf [MaxDatagram]byte
 	for _, tc := range []struct {
-		name   string
-		data   []byte
-		decode func([]byte) (Event, bool)
+		name    string
+		summary uci.Summary
 	}{
-		{"json", legacy, decodeJSON}, {"canonical", legacy, canonicalJSON}, {"binary", packet, Decode},
+		{"minimal", uci.Summary{}},
+		{"search", search},
 	} {
 		b.Run("decode/"+tc.name, func(b *testing.B) {
-			got, ok := tc.decode(tc.data)
-			got.Schema = SchemaJSON
-			if !ok || !reflect.DeepEqual(got, e) {
-				b.Fatal("different event")
-			}
+			packet := encodeBinary(&buf, "miso", "51ee677", tc.summary, 0)
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, ok := tc.decode(tc.data); !ok {
-					b.Fatal("invalid event")
+				if _, ok := Decode(packet); !ok {
+					b.Fatal("rejected valid event")
 				}
 			}
-			b.ReportMetric(float64(len(tc.data)), "bytes/event")
+			b.ReportMetric(float64(len(packet)), "bytes/event")
 		})
 	}
-	b.Run("encode/json", func(b *testing.B) {
-		var dst bytes.Buffer
-		enc := json.NewEncoder(&dst)
+	b.Run("encode/search", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
-			dst.Reset()
-			if err := enc.Encode(&e); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-	b.Run("encode/binary", func(b *testing.B) {
-		b.ReportAllocs()
-		for b.Loop() {
-			encodeBinary(&buf, "miso", "51ee677", s, 0)
+			encodeBinary(&buf, "miso", "51ee677", search, 0)
 		}
 	})
 }

@@ -8,14 +8,13 @@ import (
 )
 
 const (
-	SchemaJSON   = 1
-	SchemaBinary = 2
+	schemaVersion = 2
 
 	magic         = "UCI"
 	headerSize    = 7               // magic, schema, flags, two label lengths
 	fixedSize     = headerSize + 16 // elapsed nanoseconds and dropped count
 	maxLabelBytes = 64
-	maxBinarySize = fixedSize + 3*8 + 2*maxLabelBytes
+	MaxDatagram   = fixedSize + 3*8 + 2*maxLabelBytes
 )
 
 const (
@@ -28,9 +27,23 @@ const (
 	knownFlags    = ponderFlag | abortedFlag | optionalFlags
 )
 
+// Event is a decoded search summary. The three optional fields distinguish
+// missing observations from reported zeros. No protocol text crosses the socket.
+type Event struct {
+	Engine    string
+	Version   string
+	Mode      string
+	Outcome   string
+	ElapsedNS int64
+	Depth     *uint64
+	Nodes     *uint64
+	TimeMS    *uint64
+	Dropped   uint64
+}
+
 // encodeBinary uses the sending worker's buffer. Start has already validated
 // both labels. Only the worker serializes events, never the pipe pumps.
-func encodeBinary(buf *[maxBinarySize]byte, engine, version string, s uci.Summary, dropped uint64) []byte {
+func encodeBinary(buf *[MaxDatagram]byte, engine, version string, s uci.Summary, dropped uint64) []byte {
 	var flags byte
 	if s.Ponder {
 		flags |= ponderFlag
@@ -39,7 +52,7 @@ func encodeBinary(buf *[maxBinarySize]byte, engine, version string, s uci.Summar
 		flags |= abortedFlag
 	}
 	copy(buf[:], magic)
-	buf[3] = SchemaBinary
+	buf[3] = schemaVersion
 	buf[5], buf[6] = byte(len(engine)), byte(len(version))
 	data := binary.LittleEndian.AppendUint64(buf[:headerSize], uint64(s.Elapsed))
 	data = binary.LittleEndian.AppendUint64(data, dropped)
@@ -60,8 +73,9 @@ func encodeBinary(buf *[maxBinarySize]byte, engine, version string, s uci.Summar
 	return append(data, version...)
 }
 
-func decodeBinary(data []byte) (Event, bool) {
-	if len(data) < fixedSize || len(data) > maxBinarySize || string(data[:3]) != magic || data[3] != SchemaBinary {
+// Decode accepts exactly one complete binary search summary.
+func Decode(data []byte) (Event, bool) {
+	if len(data) < fixedSize || len(data) > MaxDatagram || string(data[:3]) != magic || data[3] != schemaVersion {
 		return Event{}, false
 	}
 	flags, ne, nv := data[4], int(data[5]), int(data[6])
@@ -78,7 +92,7 @@ func decodeBinary(data []byte) (Event, bool) {
 	// separately, including UTF-8 sequences straddling the boundary.
 	labels := string(data[labelsAt:])
 	e := Event{
-		Schema: SchemaBinary, Engine: labels[:ne], Version: labels[ne:],
+		Engine: labels[:ne], Version: labels[ne:],
 		Mode: "normal", Outcome: "completed", ElapsedNS: elapsed,
 		Dropped: binary.LittleEndian.Uint64(data[headerSize+8:]),
 	}

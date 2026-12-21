@@ -10,25 +10,7 @@ import (
 	"uci-exporter/internal/uci"
 )
 
-const (
-	queueSize   = 64
-	MaxDatagram = 1024
-)
-
-// Event is a decoded search summary. The three optional fields distinguish
-// missing observations from reported zeros. No protocol text crosses the socket.
-type Event struct {
-	Schema    int     `json:"schema"`
-	Engine    string  `json:"engine"`
-	Version   string  `json:"version"`
-	Mode      string  `json:"mode"`
-	Outcome   string  `json:"outcome"`
-	ElapsedNS int64   `json:"elapsed_ns"`
-	Depth     *uint64 `json:"depth,omitempty"`
-	Nodes     *uint64 `json:"nodes,omitempty"`
-	TimeMS    *uint64 `json:"time_ms,omitempty"`
-	Dropped   uint64  `json:"dropped"`
-}
+const queueSize = 64
 
 // Sender has one worker. Only the queue and loss counter are shared with
 // the forwarding path.
@@ -71,7 +53,7 @@ func (s *Sender) Offer(summary uci.Summary) {
 }
 
 func (s *Sender) run(ctx context.Context, engine, version string, send func([]byte) error) {
-	var buf [maxBinarySize]byte
+	var buf [MaxDatagram]byte
 	for {
 		select {
 		case <-ctx.Done():

@@ -67,7 +67,7 @@ the forwarding tests with observation enabled.
 ## 3. Isolate telemetry delivery
 
 - Add explicit socket and identity flags. Start with a 64-summary queue
-  per proxy and a 1 KiB datagram limit. Keep serialization and all socket
+  per proxy and a 175-byte datagram limit. Keep serialization and all socket
   work in the sender. Verify the send operation returns promptly when
   the kernel queue is full. A Go networking call can wait for writability
   even when the underlying descriptor is nonblocking.

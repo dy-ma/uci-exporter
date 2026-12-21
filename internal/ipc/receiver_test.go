@@ -7,72 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"uci-exporter/internal/uci"
 )
-
-const example = `{"schema":1,"engine":"sample","version":"v1","mode":"normal","outcome":"completed","elapsed_ns":0,"dropped":0}`
-
-// BenchmarkDecode isolates validation and decoding from datagram delivery
-// and Prometheus aggregation. Legacy senders used newline-terminated JSON.
-func BenchmarkDecode(b *testing.B) {
-	for _, tc := range []struct{ name, payload string }{
-		{"minimal", example},
-		{"search", strings.TrimSuffix(example, "}") + `,"depth":3,"nodes":8318,"time_ms":20}`},
-	} {
-		b.Run(tc.name, func(b *testing.B) {
-			data := []byte(tc.payload + "\n")
-			b.ReportAllocs()
-			for b.Loop() {
-				if _, ok := Decode(data); !ok {
-					b.Fatal("rejected valid event")
-				}
-			}
-		})
-	}
-}
-
-func TestDecode(t *testing.T) {
-	if e, ok := Decode([]byte(example)); !ok || e.Depth != nil || e.Nodes != nil || e.TimeMS != nil {
-		t.Fatalf("minimal event %+v, accepted %v", e, ok)
-	}
-	extra := func(field string) string { return strings.TrimSuffix(example, "}") + "," + field + "}" }
-	replace := func(from, to string) string { return strings.Replace(example, from, to, 1) }
-	for name, input := range map[string]string{
-		"empty":            "",
-		"array":            "[]",
-		"truncated":        example[:len(example)-1],
-		"second object":    example + example,
-		"trailing junk":    example + "x",
-		"schema":           replace(`"schema":1`, `"schema":2`),
-		"wrong case":       replace("schema", "Schema"),
-		"mode":             replace("normal", "analysis"),
-		"outcome":          replace("completed", "unknown"),
-		"missing elapsed":  replace(`"elapsed_ns":0,`, ""),
-		"missing drops":    replace(`,"dropped":0`, ""),
-		"negative elapsed": replace(`"elapsed_ns":0`, `"elapsed_ns":-1`),
-		"negative drops":   replace(`"dropped":0`, `"dropped":-1`),
-		"invalid label":    replace("sample", "\xff"),
-		"empty label":      replace("sample", ""),
-		"long label":       replace("v1", strings.Repeat("v", 65)),
-		"null field":       extra(`"nodes":null`),
-		"null drops":       replace(`"dropped":0`, `"dropped":null`),
-		"unknown field":    extra(`"position":"private"`),
-		"duplicate":        extra(`"engine":"other"`),
-		"overflow":         extra(`"nodes":18446744073709551616`),
-		"negative depth":   extra(`"depth":-1`),
-		"fraction":         extra(`"time_ms":0.5`),
-		"wrong type":       extra(`"depth":"4"`),
-		"oversized":        example + strings.Repeat(" ", MaxDatagram),
-	} {
-		t.Run(name, func(t *testing.T) {
-			if _, ok := Decode([]byte(input)); ok {
-				t.Fatal("accepted invalid event")
-			}
-			if _, ok := canonicalJSON([]byte(input)); ok {
-				t.Fatal("benchmark JSON decoder accepted invalid event")
-			}
-		})
-	}
-}
 
 func TestReceiveSkipsBadPackets(t *testing.T) {
 	path := socketPath(t)
@@ -93,9 +30,15 @@ func TestReceiveSkipsBadPackets(t *testing.T) {
 	})
 	d := newDestination(path)
 	defer d.close()
-	full := example + strings.Repeat(" ", MaxDatagram-len(example))
-	for _, pkt := range []string{"", example[:20], full + " ", full + strings.Repeat("x", 256), strings.Replace(example, "sample", "accepted", 1)} {
-		if err := d.send([]byte(pkt)); err != nil {
+	label := strings.Repeat("x", maxLabelBytes)
+	v := uci.Value{Present: true}
+	full := encodeBinary(&[MaxDatagram]byte{}, label, label, uci.Summary{Depth: v, Nodes: v, TimeMS: v}, 0)
+	if len(full) != MaxDatagram {
+		t.Fatal("expected a maximum-size packet")
+	}
+	accepted := encodeBinary(&[MaxDatagram]byte{}, "accepted", "v1", uci.Summary{}, 0)
+	for _, pkt := range [][]byte{nil, full[:20], append(full, 0), append(full, make([]byte, 256)...), accepted} {
+		if err := d.send(pkt); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -107,12 +50,12 @@ func TestReceiveSkipsBadPackets(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("receiver did not resume")
 	}
-	if err := d.send([]byte(full)); err != nil {
+	if err := d.send(full); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case e := <-events:
-		if e.Engine != "sample" {
+		if e.Engine != label || e.Version != label {
 			t.Fatalf("unexpected event %+v", e)
 		}
 	case <-time.After(3 * time.Second):

@@ -28,7 +28,7 @@ func TestMetricContract(t *testing.T) {
 	if len(gather(t, m)) != 0 {
 		t.Fatal("unexpected startup series")
 	}
-	e := ipc.Event{Schema: 1, Engine: "miso", Version: "v1", Mode: "normal", Outcome: "completed", ElapsedNS: int64(25 * time.Millisecond)}
+	e := ipc.Event{Engine: "miso", Version: "v1", Mode: "normal", Outcome: "completed", ElapsedNS: int64(25 * time.Millisecond)}
 	m.record(e)
 	got := gather(t, m)
 	if len(got) != 3 || len(got["uci_search_duration_seconds"]) != 1 {

@@ -73,7 +73,7 @@ func TestCollectorRestart(t *testing.T) {
 			t.Fatalf("reply %q: %v", reply, err)
 		}
 		e := readEvent(t, c)
-		if e.Schema != ipc.SchemaBinary || e.Engine != "miso" || e.Version != "51ee677" || e.Dropped != 0 ||
+		if e.Engine != "miso" || e.Version != "51ee677" || e.Dropped != 0 ||
 			e.Nodes == nil || *e.Nodes != 8318 || e.Depth == nil || *e.Depth != 3 || e.TimeMS == nil || *e.TimeMS != 20 {
 			t.Fatalf("unexpected summary %+v", e)
 		}
