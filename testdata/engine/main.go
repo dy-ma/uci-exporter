@@ -63,11 +63,19 @@ func main() {
 		fmt.Println("bestmove e2e4")
 		time.Sleep(time.Minute)
 	case "search":
+		reply := []byte("bestmove e2e4\n")
+		if len(os.Args) > 2 {
+			var err error
+			reply, err = os.ReadFile(os.Args[2])
+			if err != nil {
+				panic(err)
+			}
+		}
 		scanner := bufio.NewScanner(os.Stdin)
 		for scanner.Scan() {
 			switch scanner.Text() {
 			case "go":
-				io.WriteString(os.Stdout, "bestmove e2e4\n")
+				os.Stdout.Write(reply)
 			case "quit":
 				return
 			default:

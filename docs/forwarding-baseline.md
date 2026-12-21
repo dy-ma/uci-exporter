@@ -7,7 +7,9 @@ separate runs. Individual moves can take longer.
 
 ## Reproduce
 
-Run from the repository root. The second pair reverses the order.
+These commands apply to Phase 1 at commit `64fa16e`. In Phase 2, use
+the [observer benchmarks](observer-benchmarks.md) to select the
+forwarding-only path. The second pair reverses the order.
 
 ```sh
 go test -run '^$' -bench '^BenchmarkRoundTrip$' -benchtime=100000x -benchmem ./cmd/uci-exporter

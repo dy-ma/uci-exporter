@@ -12,13 +12,16 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"uci-exporter/internal/uci"
 )
 
 const shutdownGrace = time.Second
 
 // Run owns the process's standard streams. Its caller must exit after Run
 // returns, since a read from an idle client may still be blocked on stdin.
-func Run(argv []string) (*os.ProcessState, error) {
+// A nil observer provides a forwarding-only baseline.
+func Run(argv []string, observer *uci.Observer) (*os.ProcessState, error) {
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	defer signal.Stop(signals)
@@ -48,16 +51,20 @@ func Run(argv []string) (*os.ProcessState, error) {
 		return nil, err
 	}
 
+	var client, engine func([]byte)
+	if observer != nil {
+		client, engine = observer.Client, observer.Engine
+	}
 	inDone := make(chan error, 1)
 	outDone := make(chan error, 1)
 	waited := make(chan error, 1)
 	go func() {
-		err := forward(input, os.Stdin)
+		err := forward(input, os.Stdin, client)
 		input.Close()
 		inDone <- err
 	}()
 	go func() {
-		err := forward(os.Stdout, output)
+		err := forward(os.Stdout, output, engine)
 		os.Stdout.Close()
 		outDone <- err
 	}()
@@ -115,6 +122,9 @@ func Run(argv []string) (*os.ProcessState, error) {
 			force = time.After(shutdownGrace)
 		}
 	}
+	if observer != nil {
+		observer.End()
+	}
 	return cmd.ProcessState, relayErr
 }
 
@@ -126,10 +136,15 @@ func readerGone() bool {
 }
 
 // forward copies bytes immediately, even in the middle of a line.
-func forward(dst io.Writer, src io.Reader) error {
+func forward(dst io.Writer, src io.Reader, observe func([]byte)) error {
 	var buf [32 * 1024]byte
 	for {
 		n, readErr := src.Read(buf[:])
+		// Observe once before writing, even if the write needs retries.
+		// The peer can reply as soon as the delimiter reaches its pipe.
+		if observe != nil && n > 0 {
+			observe(buf[:n])
+		}
 		for pending := buf[:n]; len(pending) > 0; {
 			written, err := dst.Write(pending)
 			if err != nil {

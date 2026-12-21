@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"uci-exporter/internal/proxy"
+	"uci-exporter/internal/uci"
 )
 
 func main() {
@@ -15,7 +16,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: uci-exporter proxy -- <engine> [args...]")
 		os.Exit(2)
 	}
-	state, err := proxy.Run(args[2:])
+	// Phase 2 observes searches locally. Delivery comes in Phase 3.
+	observer := uci.New(time.Now, func(uci.Summary) {})
+	state, err := proxy.Run(args[2:], observer)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "uci-exporter:", err)
 		os.Exit(1)

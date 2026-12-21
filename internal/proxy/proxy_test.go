@@ -20,11 +20,11 @@ func TestForward(t *testing.T) {
 	input := bytes.Repeat([]byte("a\x00b\r\n"), 30000)
 	dst := &shortWriter{limit: 13}
 	src := iotest.DataErrReader(bytes.NewReader(input))
-	if err := forward(dst, src); err != nil || !bytes.Equal(input, dst.Bytes()) {
+	if err := forward(dst, src, nil); err != nil || !bytes.Equal(input, dst.Bytes()) {
 		t.Fatalf("forwarded %d of %d bytes, error %v", dst.Len(), len(input), err)
 	}
 	dst.limit = 0
-	if err := forward(dst, bytes.NewReader(input)); err != io.ErrShortWrite {
+	if err := forward(dst, bytes.NewReader(input), nil); err != io.ErrShortWrite {
 		t.Fatalf("stalled writer returned %v", err)
 	}
 }
@@ -43,7 +43,7 @@ func (r *responses) Read(p []byte) (int, error) {
 func BenchmarkForward(b *testing.B) {
 	src := responses(b.N)
 	b.ReportAllocs()
-	if err := forward(io.Discard, &src); err != nil {
+	if err := forward(io.Discard, &src, nil); err != nil {
 		b.Fatal(err)
 	}
 }

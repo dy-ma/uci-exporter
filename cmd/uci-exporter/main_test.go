@@ -18,6 +18,9 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"uci-exporter/internal/proxy"
+	"uci-exporter/internal/uci"
 )
 
 var engine, executable string
@@ -27,6 +30,24 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "proxy" {
 		main()
 		return
+	}
+	if len(os.Args) > 3 && (os.Args[1] == "forward-only" || os.Args[1] == "capture") {
+		var observer *uci.Observer
+		var summaries []uci.Summary
+		if os.Args[1] == "capture" {
+			observer = uci.New(time.Now, func(s uci.Summary) { summaries = append(summaries, s) })
+		}
+		state, err := proxy.Run(os.Args[3:], observer)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if observer != nil {
+			// The test sink writes only after the engine and both output
+			// streams have drained. Production stdout stays protocol-only.
+			json.NewEncoder(os.Stderr).Encode(summaries)
+		}
+		os.Exit(state.ExitCode())
 	}
 	dir, err := os.MkdirTemp("", "uci-exporter-test-*")
 	if err != nil {
@@ -46,6 +67,47 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
+}
+
+func TestProcessSummary(t *testing.T) {
+	const fixture = "../../testdata/search.uci"
+	reply, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		engineArgs []string
+		wantOutput string
+		want       uci.Summary
+	}{
+		{"completed", []string{"search", fixture}, string(reply), uci.Summary{
+			Depth:  uci.Value{Number: 3, Present: true},
+			Nodes:  uci.Value{Number: 8318, Present: true},
+			TimeMS: uci.Value{Number: 20, Present: true},
+		}},
+		{"aborted", []string{"echo"}, "go\n", uci.Summary{Aborted: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := command(t, true, tc.engineArgs...)
+			cmd.Args[1] = "capture"
+			cmd.Stdin = strings.NewReader("go\n")
+			var capture bytes.Buffer
+			cmd.Stderr = &capture
+			out, err := cmd.Output()
+			if err != nil || string(out) != tc.wantOutput {
+				t.Fatalf("output %q, stderr %q: %v", out, capture.String(), err)
+			}
+			var got []uci.Summary
+			if err := json.Unmarshal(capture.Bytes(), &got); err != nil || len(got) != 1 {
+				t.Fatalf("expected one summary, got %q: %v", capture.String(), err)
+			}
+			got[0].Elapsed = 0 // Simulated-clock tests verify durations.
+			if got[0] != tc.want {
+				t.Fatalf("got %+v, want %+v", got[0], tc.want)
+			}
+		})
+	}
 }
 
 func command(t testing.TB, proxied bool, args ...string) *exec.Cmd {
@@ -125,7 +187,12 @@ type session struct {
 
 func start(t testing.TB, proxied bool, args ...string) *session {
 	t.Helper()
-	s := &session{cmd: command(t, proxied, args...)}
+	return startCommand(t, command(t, proxied, args...))
+}
+
+func startCommand(t testing.TB, cmd *exec.Cmd) *session {
+	t.Helper()
+	s := &session{cmd: cmd}
 	var err error
 	s.in, err = s.cmd.StdinPipe()
 	if err != nil {

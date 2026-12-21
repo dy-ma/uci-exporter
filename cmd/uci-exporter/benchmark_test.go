@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"io"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -11,15 +12,32 @@ import (
 // BenchmarkRoundTrip uses a persistent engine. Use -benchtime=100000x
 // for tail measurements. No search work or startup is timed.
 func BenchmarkRoundTrip(b *testing.B) {
-	b.Run("direct", func(b *testing.B) { roundTrip(b, false) })
-	b.Run("proxy", func(b *testing.B) { roundTrip(b, true) })
+	benchmarkPaths(b, []byte("bestmove e2e4\n"), "search")
 }
 
-func roundTrip(b *testing.B, proxied bool) {
+func BenchmarkInfoRoundTrip(b *testing.B) {
+	const fixture = "../../testdata/search.uci"
+	want, err := os.ReadFile(fixture)
+	if err != nil {
+		b.Fatal(err)
+	}
+	benchmarkPaths(b, want, "search", fixture)
+}
+
+func benchmarkPaths(b *testing.B, want []byte, args ...string) {
+	for _, path := range []string{"direct", "forward-only", "proxy"} {
+		b.Run(path, func(b *testing.B) { roundTrip(b, path, want, args...) })
+	}
+}
+
+func roundTrip(b *testing.B, path string, want []byte, args ...string) {
 	startup := time.Now()
-	s := start(b, proxied, "search")
+	cmd := command(b, path != "direct", args...)
+	if path == "forward-only" {
+		cmd.Args[1] = path
+	}
+	s := startCommand(b, cmd)
 	request := []byte("go\n")
-	want := []byte("bestmove e2e4\n")
 	reply := make([]byte, len(want))
 	exchange := func() {
 		if _, err := s.in.Write(request); err != nil {

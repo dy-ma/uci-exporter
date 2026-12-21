@@ -1,8 +1,10 @@
 # UCI exporter design for v0.1
 
-**Status** — Proposed. The [design brief](design-brief.md) records the
-original observations. The [implementation plan](implementation-plan.md)
-defines the tests and performance experiments.
+**Status** — Forwarding and search observation are implemented. Telemetry
+delivery and collection are proposed. The [design brief](design-brief.md)
+records the original observations. The
+[implementation plan](implementation-plan.md) defines the tests and
+performance experiments.
 
 Measure search depth, elapsed time and reported work in an unmodified
 [UCI](https://backscattering.de/chess/uci/) engine. The client only needs
@@ -69,11 +71,12 @@ doesn't prevent reads from the other. Handle short writes and forward
 bytes unchanged, including unknown commands, whitespace and line endings.
 
 Observe each fixed-size chunk before writing it. Never hold a partial line
-back for parsing. Keep at most 8 KiB of scratch per direction for a line.
-On overflow, skip that `info` update entirely. A later `multipv` token
-could change its meaning. For `go` and `bestmove`, retain the leading
-command and apply the boundary at the line ending. Resume normal parsing
-on the next line.
+back for parsing. Each direction retains up to 32 bytes of the current
+token plus the fields under consideration. Skip an entire `info` update
+longer than 8 KiB, since a late `multipv` token could change its meaning.
+Continue recognizing `go` and `bestmove` boundaries on long lines. Ignore
+response lines that began while no search was active, even if a new
+search starts before their final delimiter.
 Do no socket I/O, formatting, logging or per-line allocation in the pumps.
 
 The input pump publishes the search start **before** writing the end of a
@@ -109,7 +112,7 @@ Never wait for a telemetry acknowledgement on exit.
 | `go ponder` | Mark the whole search as ponder, including any time after `ponderhit`. |
 | `info` | Update each valid field independently for the primary variation, where `multipv` is absent or 1. Ignore free text after `string`. |
 | `stop` | Keep the search open for the engine's reply. |
-| `bestmove` | End the search, including a stopped search or a `0000` reply. Ignore unsolicited replies for telemetry. |
+| `bestmove <move>` | End the search, including a stopped search or a `0000` reply. Require a move token without checking chess legality. |
 | Engine exits with an open search | Emit an aborted outcome if possible. Never infer a move. |
 
 For example, these reports contribute **8,318 nodes, depth 3 and 0.020

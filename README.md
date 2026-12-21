@@ -7,9 +7,10 @@ The goal is to measure how an engine searches during real games. A user
 should be able to point an existing chess client at a wrapper and keep
 using their engine unchanged.
 
-**Status** — Phase 1 implements byte forwarding and engine lifecycle
-management. Search parsing, telemetry delivery and the Prometheus endpoint
-are still planned.
+**Status** — Phase 2 observes searches while forwarding the UCI exchange.
+The proxy tracks elapsed time, depth, reported milliseconds and cumulative
+nodes. It currently discards each summary. The collector and Prometheus
+endpoint are still planned.
 
 ## Run the proxy
 
@@ -40,10 +41,13 @@ The proxy manages the direct child only.
 go vet ./...
 go test ./...
 go test -race ./...
+go test -fuzz '^FuzzChunking$' -fuzztime=15s ./internal/uci
 ```
 
-See the [forwarding baseline](docs/forwarding-baseline.md) for the
-benchmark command, results and limitations.
+The [observer benchmarks](docs/observer-benchmarks.md) compare direct
+pipes, forwarding alone and forwarding with search observation. The
+[original forwarding baseline](docs/forwarding-baseline.md) records
+Phase 1.
 
 Start with the [design brief](docs/design-brief.md) for the measurement
 that motivated the project. The [v0.1 design](docs/design.md) describes
