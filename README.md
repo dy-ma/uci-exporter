@@ -7,9 +7,10 @@ The goal is to measure how an engine searches during real games. A user
 should be able to point an existing chess client at a wrapper and keep
 using their engine unchanged.
 
-**Status** — Phase 4 provides an end-to-end proxy and Prometheus
-collector. The offline checks use a scripted engine. Real-engine
-validation and performance testing under CPU contention remain planned.
+**Status** — The proxy and collector passed offline checks with Miso
+and Stockfish 19. The full exporter exceeded the 100 µs added p99
+latency target under CPU contention. See the [Phase 5 validation
+report](docs/validation.md) before using it for time-sensitive games.
 
 ## Run the proxy
 
@@ -89,7 +90,19 @@ go test -race ./...
 go test -fuzz '^FuzzChunking$' -fuzztime=15s ./internal/uci
 ```
 
-The [delivery benchmarks](docs/delivery-benchmarks.md) cover healthy,
+To run the optional engine checks, set one or both paths to local
+executables. The tests use a fixed opening position and loopback HTTP.
+
+```sh
+UCI_TEST_MISO=/path/to/miso UCI_TEST_STOCKFISH=/path/to/stockfish \
+  go test -count=1 -run '^TestRealEngine$' -v ./cmd/uci-exporter
+```
+
+The [benchmark driver](scripts/benchmark.py) measures direct pipes,
+forwarding, observation, the full collector and receiver failures.
+See [reproduction instructions](docs/validation.md#reproduce) for
+the optional CPU load and [raw results](docs/phase-5-results.csv).
+The earlier [delivery benchmarks](docs/delivery-benchmarks.md) cover healthy,
 absent and stalled receivers. Earlier measurements isolate
 [search observation](docs/observer-benchmarks.md) and
 [forwarding](docs/forwarding-baseline.md).

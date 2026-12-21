@@ -2,11 +2,16 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"os"
+	"runtime"
 	"slices"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -29,22 +34,30 @@ func BenchmarkInfoRoundTrip(b *testing.B) {
 }
 
 func benchmarkPaths(b *testing.B, want []byte, args ...string) {
-	for _, path := range []string{"direct", "forward-only", "proxy", "healthy", "absent", "stalled"} {
+	paths := []string{"direct", "forward-only", "proxy", "healthy", "collector", "absent", "stalled"}
+	if os.Getenv("UCI_BENCH_REVERSE") == "1" {
+		slices.Reverse(paths)
+	}
+	for _, path := range paths {
 		b.Run(path, func(b *testing.B) { roundTrip(b, path, want, args...) })
 	}
 }
 
 func roundTrip(b *testing.B, path string, want []byte, args ...string) {
 	cmd := command(b, path != "direct", args...)
+	var server *runningCollector
+	var socket string
 	var c *net.UnixConn
 	var received <-chan int
 	switch path {
 	case "forward-only":
 		cmd.Args[1] = path
-	case "healthy", "absent", "stalled":
-		socket := socketPath(b)
+	case "healthy", "collector", "absent", "stalled":
+		socket = socketPath(b)
 		cmd.Args = slices.Insert(cmd.Args, 2, "--socket="+socket)
-		if path != "absent" {
+		if path == "collector" {
+			server = startCollector(b, socket)
+		} else if path != "absent" {
 			c = listener(b, socket)
 			if path == "healthy" {
 				received = countDatagrams(c)
@@ -85,7 +98,18 @@ func roundTrip(b *testing.B, path string, want []byte, args ...string) {
 	if err := s.cmd.Wait(); err != nil {
 		b.Fatal(err)
 	}
-	if c != nil {
+	reportUsage(b, "child", s.cmd.ProcessState)
+	if server != nil {
+		n := receivedSearches(b, server, socket)
+		server.stop(b)
+		reportUsage(b, "collector", server.cmd.ProcessState)
+		if n < 0 || n > b.N+1001 {
+			b.Fatalf("unexpected search count %d", n)
+		}
+		b.ReportMetric(float64(b.N+1001-n), "lost/run")
+	} else if path == "absent" {
+		b.ReportMetric(float64(b.N+1001), "lost/run")
+	} else if c != nil {
 		// Drain a stalled listener only after the proxy has exited.
 		if received == nil {
 			received = countDatagrams(c)
@@ -126,4 +150,55 @@ func countDatagrams(c *net.UnixConn) <-chan int {
 		}
 	}()
 	return result
+}
+
+// Use the operating system's wait status for each process we reap. CPU
+// and peak memory cover its whole lifetime, including startup and warm-up.
+func reportUsage(b *testing.B, name string, state *os.ProcessState) {
+	cpu := (state.UserTime() + state.SystemTime()).Seconds()
+	rss := float64(state.SysUsage().(*syscall.Rusage).Maxrss)
+	if runtime.GOOS == "darwin" {
+		rss /= 1024
+	}
+	b.ReportMetric(cpu, name+"-cpu-s")
+	b.ReportMetric(rss, name+"-peak-KiB")
+}
+
+// A marker sent after the proxy exits fences the datagrams in the receiver
+// queue. Count actual accepted searches independently of reported drops.
+func receivedSearches(b *testing.B, server *runningCollector, socket string) int {
+	c, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: socket, Net: "unixgram"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer c.Close()
+	deadline := time.Now().Add(3 * time.Second)
+	if err := c.SetWriteDeadline(deadline); err != nil {
+		b.Fatal(err)
+	}
+	marker := ipc.Event{Schema: ipc.Schema, Engine: "marker", Version: "end", Mode: "normal", Outcome: "completed"}
+	if err := json.NewEncoder(c).Encode(marker); err != nil {
+		b.Fatal(err)
+	}
+	for time.Now().Before(deadline) {
+		body := server.scrape(b)
+		if strings.Contains(body, `uci_searches_total{engine="marker"`) {
+			// Scrape again after observing the marker. A collection in
+			// progress could have read the target series before the marker.
+			const prefix = `uci_searches_total{engine="unknown",mode="normal",outcome="completed",version="unknown"} `
+			for line := range strings.Lines(server.scrape(b)) {
+				if n, ok := strings.CutPrefix(line, prefix); ok {
+					v, err := strconv.ParseFloat(strings.TrimSpace(n), 64)
+					if err != nil {
+						b.Fatal(err)
+					}
+					return int(v)
+				}
+			}
+			return 0
+		}
+		time.Sleep(time.Millisecond)
+	}
+	b.Fatal("collector did not process marker")
+	return 0
 }

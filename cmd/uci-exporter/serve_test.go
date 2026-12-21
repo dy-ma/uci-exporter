@@ -23,9 +23,9 @@ type runningCollector struct {
 	client *http.Client
 }
 
-func startCollector(t *testing.T, path string) *runningCollector {
+func startCollector(t testing.TB, path string) *runningCollector {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, executable, "serve", "--socket="+path, "--listen=127.0.0.1:0")
 	stderr, err := cmd.StderrPipe()
@@ -49,7 +49,7 @@ func startCollector(t *testing.T, path string) *runningCollector {
 	return &runningCollector{cmd: cmd, url: "http://" + addr + "/metrics", client: &http.Client{Timeout: 3 * time.Second}}
 }
 
-func (c *runningCollector) stop(t *testing.T) {
+func (c *runningCollector) stop(t testing.TB) {
 	t.Helper()
 	if err := c.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func (c *runningCollector) stop(t *testing.T) {
 	}
 }
 
-func (c *runningCollector) scrape(t *testing.T) string {
+func (c *runningCollector) scrape(t testing.TB) string {
 	t.Helper()
 	r, err := c.client.Get(c.url)
 	if err != nil {
