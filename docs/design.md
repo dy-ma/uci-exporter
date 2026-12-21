@@ -1,0 +1,171 @@
+# UCI exporter design for v0.1
+
+**Status** — Proposed. The [design brief](design-brief.md) records the
+original observations. The [implementation plan](implementation-plan.md)
+defines the tests and performance experiments.
+
+Measure search depth, elapsed time and reported work in an unmodified
+[UCI](https://backscattering.de/chess/uci/) engine. The client only needs
+to change how it launches the engine.
+
+**A missing measurement is acceptable. A move waiting for the collector
+is not.** Forwarding does a bounded amount of local observation. It never
+waits for queue space, a socket, a scrape or a telemetry flush. The proxy
+itself is still in the gameplay path. Scheduling, pipe backpressure and
+proxy bugs can affect a game, so latency targets require measurements.
+
+## One Go binary, two lifetimes
+
+```text
+UCI client  <---- stdin/stdout ---->  proxy  <---- pipes ---->  engine
+                                        |
+                               one summary per search
+                               Unix datagram, best effort
+                                        |
+                                        v
+Prometheus  ---- GET /metrics ---->   serve
+```
+
+These proposed commands use a socket in a private directory shared by
+the two processes.
+
+```sh
+uci-exporter serve --socket=/run/uci-exporter/events.sock --listen=127.0.0.1:9090
+uci-exporter proxy --socket=/run/uci-exporter/events.sock \
+  --engine=miso --version=51ee677 -- /path/to/miso
+```
+
+The client launches one proxy per engine process. That process may handle
+zero searches, one game or many games. The separately started collector
+serves all local proxies and keeps aggregates in memory across engine
+exits. Restarting it resets counters and histograms. Proxies keep playing.
+
+Both modes take an explicit socket path. The HTTP listener defaults to
+loopback as shown. The optional engine and version flags default to
+`unknown`. Use stable operator-supplied values for comparisons. UCI
+`id name` can omit a revision, and a path can reveal private information.
+
+### Why this shape
+
+- Client logs can round nodes and omit short durations. Client-specific
+  hooks require maintaining an integration for each client. A second
+  reader of an existing pipe can consume the client's responses.
+- A scrape endpoint per engine can disappear between scrapes. One
+  collector also avoids assigning a port to every concurrent engine.
+- Unix datagrams preserve message boundaries and use local filesystem
+  permissions. A stream needs framing and connection recovery. UDP is
+  an option for remote collection, which v0.1 doesn't need.
+- Start with Go and reusable buffers. A separate collector keeps HTTP,
+  aggregation and their allocations out of the proxy process. Revisit the
+  proxy language only if profiling attributes unacceptable stalls to the
+  runtime after reducing allocations.
+
+## Forwarding and process lifetime
+
+Launch the executable and arguments after `--` directly, with the client's
+working directory, environment and stderr. Keep diagnostics off stdout.
+Use independent pumps for each direction so a blocked write to one peer
+doesn't prevent reads from the other. Handle short writes and forward
+bytes unchanged, including unknown commands, whitespace and line endings.
+
+Observe each fixed-size chunk before writing it. Never hold a partial line
+back for parsing. Keep at most 8 KiB of scratch per direction for a line.
+On overflow, skip that `info` update entirely. A later `multipv` token
+could change its meaning. For `go` and `bestmove`, retain the leading
+command and apply the boundary at the line ending. Resume normal parsing
+on the next line.
+Do no socket I/O, formatting, logging or per-line allocation in the pumps.
+
+The input pump publishes the search start **before** writing the end of a
+`go` command. The output pump owns the reported fields and closes the
+search **before** exposing the end of `bestmove` to the client. Use a
+single preallocated slot with atomic publication for the start time and
+mode. The output pump releases the slot once it has copied the summary.
+This preserves order even when an engine replies immediately or a
+client starts the next search immediately. An overlapping `go` is
+ambiguous. Discard the affected measurement and resume at a fresh `go`
+after the next `bestmove`. Never rewrite the exchange to repair it.
+
+Forward `quit` normally. On client stdin EOF, close engine stdin and
+continue draining stdout. Forward termination signals to the child,
+reap it and propagate its exit status or terminating signal. If the
+client disappears and the engine won't exit, use a bounded shutdown
+grace period followed by termination and forced cleanup. Engine exit
+must unblock shutdown even if client stdin remains open. Drain remaining
+engine output before classifying an unfinished search. Never wait for a
+telemetry acknowledgement on exit.
+
+## What one search means
+
+| Observed event | Measurement |
+| --- | --- |
+| `go` | Start a monotonic timer and clear all previous fields. No `ucinewgame` is required. |
+| `go ponder` | Mark the whole search as ponder, including any time after `ponderhit`. |
+| `info` | Update each valid field independently for the primary variation, where `multipv` is absent or 1. Ignore free text after `string`. |
+| `stop` | Keep the search open for the engine's reply. |
+| `bestmove` | End the search, including a stopped search or a `0000` reply. Ignore unsolicited replies for telemetry. |
+| Engine exits with an open search | Emit an aborted outcome if possible. Never infer a move. |
+
+For example, these reports contribute **8,318 nodes, depth 3 and 0.020
+seconds of reported time** to one completed search.
+
+```text
+> go movetime 50
+< info depth 1 nodes 40 time 0
+< info depth 2 nodes 327 time 2
+< info depth 3 nodes 8318 time 20
+< bestmove e2e4
+```
+
+The last valid value of each field wins. A missing or malformed field
+doesn't erase an earlier value. Zero is a valid observation. Reported
+work can exclude an unfinished iteration, as in
+[Miso's search loop at 51ee677](https://github.com/paroxysmic/miso/blob/51ee677b32aca683e60de8c0590341f4a09fe6bd/src/lib/engine.c#L160-L203).
+Keep depth as reported. Measure wall time independently from `go` to
+`bestmove`. Neither a requested `movetime` nor the remaining game clock
+is an observed duration.
+
+## Delivery and loss
+
+Each proxy offers a fixed-size summary to a bounded in-memory queue with
+a nonblocking send. A full queue drops the new summary. A single worker
+encodes one versioned JSON datagram per summary and sends it to the socket
+path with a nonblocking system call. Address each send by path so a new
+collector can receive the next search after a restart. No retries, disk
+spool or replay.
+
+The v1 message carries engine, version, mode, outcome, elapsed nanoseconds,
+optional depth, nodes and reported milliseconds, and known drops since the
+last successful send. Omission preserves missing values. Never transmit
+raw lines, moves, positions, command arguments, game IDs or credentials.
+Reject oversized, invalid or unknown-version messages at the collector.
+
+Track queue overflow and failed sends locally. Carry pending losses on a
+later successful send, retaining them across failed attempts. This gives a
+**lower bound**. A proxy can exit with unsent data, and a successful send
+doesn't prove that the collector processed the datagram. A short-lived
+proxy may lose its final summary. Document these gaps when comparing runs.
+
+## Prometheus contract
+
+All search series use `engine` and `version`. Only the search counter
+adds `mode` (`normal`, `ponder`) and `outcome` (`completed`, `aborted`).
+Record distributions and nodes for completed normal searches only.
+
+| Metric | Type | Observation |
+| --- | --- | --- |
+| `uci_searches_total` | Counter | One per received search summary, even without `info`. |
+| `uci_search_duration_seconds` | Histogram | Monotonic elapsed time observed by the proxy. |
+| `uci_search_reported_duration_seconds` | Histogram | Last reported `time` divided by 1,000, when present. |
+| `uci_search_depth` | Histogram | Last reported depth in plies, when present. |
+| `uci_search_nodes_total` | Counter | Add the last reported node count once, when present. |
+| `uci_telemetry_dropped_total` | Counter | Known lost summaries reported by that engine and version. |
+
+Keep labels independent of game or process identity. Use the same time
+buckets for both durations, with resolution around short searches such
+as 20 ms. Their observation counts can differ. Read the node counter as
+reported search work. It cannot measure CPU time.
+
+Defer scores, NPS, hash and tablebase statistics, game and account data,
+durable storage, dashboards and deployment packaging. The first release
+should establish trustworthy search measurements and quantify their cost.

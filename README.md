@@ -9,5 +9,8 @@ using their engine unchanged.
 
 **Status** — Design stage. No executable is available yet.
 
-See the [design brief](docs/design-brief.md) for the observed behavior,
-proposed architecture and acceptance tests.
+Start with the [design brief](docs/design-brief.md) for the measurement
+that motivated the project. The [v0.1 design](docs/design.md) describes
+how the proxy protects gameplay and what the metrics mean. The
+[implementation plan](docs/implementation-plan.md) breaks the work into
+reviewable changes and defines how to measure overhead.
