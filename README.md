@@ -8,9 +8,10 @@ should be able to point an existing chess client at a wrapper and keep
 using their engine unchanged.
 
 **Status** — The proxy and collector passed offline checks with Miso
-and Stockfish 19. The full exporter exceeded the 100 µs added p99
-latency target under CPU contention. See the [Phase 5 validation
-report](docs/validation.md) before using it for time-sensitive games.
+and Stockfish 19. The 100 µs added p99 latency target remains open.
+See the [Linux performance investigation](docs/performance-investigation.md)
+and [initial validation report](docs/validation.md) before using the
+exporter for time-sensitive games.
 
 ## Run the proxy
 

@@ -11,6 +11,25 @@ import (
 
 const example = `{"schema":1,"engine":"sample","version":"v1","mode":"normal","outcome":"completed","elapsed_ns":0,"dropped":0}`
 
+// BenchmarkDecode isolates validation and decoding from datagram delivery
+// and Prometheus aggregation. The sender terminates each event with a newline.
+func BenchmarkDecode(b *testing.B) {
+	for _, tc := range []struct{ name, payload string }{
+		{"minimal", example},
+		{"search", strings.TrimSuffix(example, "}") + `,"depth":3,"nodes":8318,"time_ms":20}`},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			data := []byte(tc.payload + "\n")
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, ok := decode(data); !ok {
+					b.Fatal("rejected valid event")
+				}
+			}
+		})
+	}
+}
+
 func TestDecode(t *testing.T) {
 	if e, ok := decode([]byte(example)); !ok || e.Depth != nil || e.Nodes != nil || e.TimeMS != nil {
 		t.Fatalf("minimal event %+v, accepted %v", e, ok)
