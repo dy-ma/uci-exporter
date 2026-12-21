@@ -12,7 +12,7 @@ import (
 const example = `{"schema":1,"engine":"sample","version":"v1","mode":"normal","outcome":"completed","elapsed_ns":0,"dropped":0}`
 
 // BenchmarkDecode isolates validation and decoding from datagram delivery
-// and Prometheus aggregation. The sender terminates each event with a newline.
+// and Prometheus aggregation. Legacy senders used newline-terminated JSON.
 func BenchmarkDecode(b *testing.B) {
 	for _, tc := range []struct{ name, payload string }{
 		{"minimal", example},
@@ -22,7 +22,7 @@ func BenchmarkDecode(b *testing.B) {
 			data := []byte(tc.payload + "\n")
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, ok := decode(data); !ok {
+				if _, ok := Decode(data); !ok {
 					b.Fatal("rejected valid event")
 				}
 			}
@@ -31,7 +31,7 @@ func BenchmarkDecode(b *testing.B) {
 }
 
 func TestDecode(t *testing.T) {
-	if e, ok := decode([]byte(example)); !ok || e.Depth != nil || e.Nodes != nil || e.TimeMS != nil {
+	if e, ok := Decode([]byte(example)); !ok || e.Depth != nil || e.Nodes != nil || e.TimeMS != nil {
 		t.Fatalf("minimal event %+v, accepted %v", e, ok)
 	}
 	extra := func(field string) string { return strings.TrimSuffix(example, "}") + "," + field + "}" }
@@ -64,8 +64,11 @@ func TestDecode(t *testing.T) {
 		"oversized":        example + strings.Repeat(" ", MaxDatagram),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, ok := decode([]byte(input)); ok {
+			if _, ok := Decode([]byte(input)); ok {
 				t.Fatal("accepted invalid event")
+			}
+			if _, ok := canonicalJSON([]byte(input)); ok {
+				t.Fatal("benchmark JSON decoder accepted invalid event")
 			}
 		})
 	}

@@ -63,15 +63,23 @@ func (r *Receiver) Receive(record func(Event)) error {
 		if err != nil {
 			return err
 		}
-		if e, ok := decode(buf[:n]); ok {
+		if e, ok := Decode(buf[:n]); ok {
 			record(e)
 		}
 	}
 }
 
+// Decode accepts binary summaries and JSON from older proxies.
+func Decode(data []byte) (Event, bool) {
+	if len(data) > 0 && data[0] == magic[0] {
+		return decodeBinary(data)
+	}
+	return decodeJSON(data)
+}
+
 // Decode only the flat v1 schema. Require every non-optional field even
 // when its zero value would otherwise be a valid measurement.
-func decode(data []byte) (Event, bool) {
+func decodeJSON(data []byte) (Event, bool) {
 	if len(data) > MaxDatagram || !utf8.Valid(data) {
 		return Event{}, false
 	}
@@ -106,7 +114,7 @@ func decode(data []byte) (Event, bool) {
 	delete(fields, "depth")
 	delete(fields, "nodes")
 	delete(fields, "time_ms")
-	if len(fields) != 0 || e.Schema != Schema || !validLabel(e.Engine) || !validLabel(e.Version) ||
+	if len(fields) != 0 || e.Schema != SchemaJSON || !validLabel(e.Engine) || !validLabel(e.Version) ||
 		(e.Mode != "normal" && e.Mode != "ponder") ||
 		(e.Outcome != "completed" && e.Outcome != "aborted") || e.ElapsedNS < 0 {
 		return Event{}, false

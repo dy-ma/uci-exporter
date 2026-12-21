@@ -176,7 +176,7 @@ func receivedSearches(b *testing.B, server *runningCollector, socket string) int
 	if err := c.SetWriteDeadline(deadline); err != nil {
 		b.Fatal(err)
 	}
-	marker := ipc.Event{Schema: ipc.Schema, Engine: "marker", Version: "end", Mode: "normal", Outcome: "completed"}
+	marker := ipc.Event{Schema: ipc.SchemaJSON, Engine: "marker", Version: "end", Mode: "normal", Outcome: "completed"}
 	if err := json.NewEncoder(c).Encode(marker); err != nil {
 		b.Fatal(err)
 	}

@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -47,9 +46,9 @@ func readEvent(t testing.TB, c *net.UnixConn) ipc.Event {
 	if err != nil || n > ipc.MaxDatagram {
 		t.Fatalf("received %d bytes: %v", n, err)
 	}
-	var event ipc.Event
-	if err := json.Unmarshal(buf[:n], &event); err != nil {
-		t.Fatal(err)
+	event, ok := ipc.Decode(buf[:n])
+	if !ok {
+		t.Fatalf("invalid event %x", buf[:n])
 	}
 	return event
 }
@@ -74,7 +73,7 @@ func TestCollectorRestart(t *testing.T) {
 			t.Fatalf("reply %q: %v", reply, err)
 		}
 		e := readEvent(t, c)
-		if e.Schema != 1 || e.Engine != "miso" || e.Version != "51ee677" || e.Dropped != 0 ||
+		if e.Schema != ipc.SchemaBinary || e.Engine != "miso" || e.Version != "51ee677" || e.Dropped != 0 ||
 			e.Nodes == nil || *e.Nodes != 8318 || e.Depth == nil || *e.Depth != 3 || e.TimeMS == nil || *e.TimeMS != 20 {
 			t.Fatalf("unexpected summary %+v", e)
 		}

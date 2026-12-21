@@ -2,9 +2,7 @@
 package ipc
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"sync/atomic"
 	"unicode/utf8"
@@ -15,10 +13,9 @@ import (
 const (
 	queueSize   = 64
 	MaxDatagram = 1024
-	Schema      = 1
 )
 
-// Event is the complete wire format. The three optional fields distinguish
+// Event is a decoded search summary. The three optional fields distinguish
 // missing observations from reported zeros. No protocol text crosses the socket.
 type Event struct {
 	Schema    int     `json:"schema"`
@@ -41,7 +38,7 @@ type Sender struct {
 }
 
 func validLabel(label string) bool {
-	return len(label) > 0 && len(label) <= 64 && utf8.ValidString(label)
+	return len(label) > 0 && len(label) <= maxLabelBytes && utf8.ValidString(label)
 }
 
 // Start launches delivery without opening or probing the socket on the caller.
@@ -50,7 +47,6 @@ func Start(ctx context.Context, path, engine, version string) (*Sender, error) {
 	if !validPath(path) {
 		return nil, errSocketPath
 	}
-	// Even with six-byte JSON escapes, two 64-byte labels fit in one event.
 	for _, label := range []string{engine, version} {
 		if !validLabel(label) {
 			return nil, errors.New("engine and version must each be 1-64 bytes of UTF-8")
@@ -75,42 +71,17 @@ func (s *Sender) Offer(summary uci.Summary) {
 }
 
 func (s *Sender) run(ctx context.Context, engine, version string, send func([]byte) error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	event := Event{Schema: Schema, Engine: engine, Version: version}
-	var summary uci.Summary
+	var buf [maxBinarySize]byte
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case summary = <-s.queue:
-		}
-		event.Mode = "normal"
-		if summary.Ponder {
-			event.Mode = "ponder"
-		}
-		event.Outcome = "completed"
-		if summary.Aborted {
-			event.Outcome = "aborted"
-		}
-		event.ElapsedNS = summary.Elapsed.Nanoseconds()
-		event.Depth = optional(&summary.Depth)
-		event.Nodes = optional(&summary.Nodes)
-		event.TimeMS = optional(&summary.TimeMS)
-
-		// Claim only the losses known before encoding. Drops during this
-		// send are left for the next event, even when this send succeeds.
-		event.Dropped = s.dropped.Swap(0)
-		buf.Reset()
-		if err := enc.Encode(&event); err != nil || buf.Len() > MaxDatagram || send(buf.Bytes()) != nil {
-			s.dropped.Add(event.Dropped + 1)
+		case summary := <-s.queue:
+			// Drops during this send stay pending for the next event.
+			dropped := s.dropped.Swap(0)
+			if send(encodeBinary(&buf, engine, version, summary, dropped)) != nil {
+				s.dropped.Add(dropped + 1)
+			}
 		}
 	}
-}
-
-func optional(v *uci.Value) *uint64 {
-	if v.Present {
-		return &v.Number
-	}
-	return nil
 }

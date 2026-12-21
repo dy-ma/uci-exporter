@@ -139,29 +139,48 @@ is an observed duration.
 
 Each proxy offers a fixed-size summary to a 64-entry in-memory queue with
 a nonblocking send. A full queue drops the new summary. A single worker
-encodes one versioned JSON datagram per summary and sends it to the socket
+encodes one binary datagram per summary and sends it to the socket
 path with a nonblocking system call. Address each send by path so a new
 collector can receive the next search after a restart. No retries, disk
 spool or replay.
 
-Each datagram contains one JSON object with a trailing newline, at most
-1,024 bytes total. The example uses the search above with 25 ms of
-observed wall time and 20 ms reported by the engine.
+### Binary schema 2
 
-```json
-{"schema":1,"engine":"miso","version":"51ee677","mode":"normal","outcome":"completed","elapsed_ns":25000000,"depth":3,"nodes":8318,"time_ms":20,"dropped":0}
-```
+The proxy sends one packet of 25–175 bytes. The engine revision label
+is independent of the schema version. There is no padding or terminator.
+All integers wider than one byte use little-endian byte order.
 
-`schema` identifies the wire format. `version` identifies the engine
-revision. `mode` is `normal` or `ponder`, and `outcome` is `completed` or
-`aborted`. Omit missing `depth`, `nodes` and `time_ms` fields while
-preserving explicit zero values. The sender takes labels only from the
-two configured flags and never includes raw lines, moves, positions,
-game IDs or engine arguments. Use stable labels without secrets.
-The collector reads one datagram per event and accepts a complete JSON
-object with or without the sender's final newline. It discards oversized
-or malformed packets, including unknown schemas, duplicate or unexpected
-keys, null values and missing required fields.
+| Offset | Size | Field |
+| ---: | ---: | --- |
+| 0 | 3 | ASCII `UCI` |
+| 3 | 1 | Schema byte `0x02` |
+| 4 | 1 | Flags, as defined below |
+| 5 | 1 | Engine label length in bytes |
+| 6 | 1 | Revision label length in bytes |
+| 7 | 8 | Observed elapsed nanoseconds, nonnegative signed 64-bit |
+| 15 | 8 | Dropped summaries, unsigned 64-bit |
+| 23 | 0–24 | Present fields only, in order of depth, nodes, engine time in milliseconds. Each is unsigned 64-bit. |
+| After observations | 2–128 | Engine label followed by revision label, each 1–64 bytes of UTF-8 |
+
+Bit 0 indicates ponder and bit 1 indicates an aborted search. Clear
+bits mean normal and completed respectively. Bits 2, 3 and 4 indicate
+the presence of depth, nodes and engine time. A present zero takes
+eight bytes. Bits 5–7 must be zero. The receiver rejects unknown
+schemas, bad flags, invalid labels, negative elapsed times, truncated
+packets and trailing data. The labels come only from configured flags.
+No raw lines, moves, positions, game IDs or engine arguments are sent.
+Use stable labels without secrets.
+
+### Upgrading from JSON
+
+Upgrade `serve` first. It accepts binary packets alongside the original
+schema 1 JSON objects, with or without a trailing newline, up to
+1,024 bytes. The JSON reader still rejects unknown schemas, duplicate
+or unexpected keys, null values and missing required fields. Older
+versions of `serve` discard binary packets. Roll back proxies first
+if downgrading. There is no negotiation or duplicate transmission.
+
+### Socket ownership and loss
 
 Use a trusted directory where only the collector and intended senders
 can modify entries. The collector never replaces an existing path.

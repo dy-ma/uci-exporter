@@ -2,7 +2,6 @@ package ipc
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 	"testing/synctest"
@@ -19,9 +18,9 @@ func TestBlockedSender(t *testing.T) {
 		started := make(chan Event)
 		release := make(chan error)
 		go s.run(ctx, "example", "dev", func(data []byte) error {
-			var event Event
-			if err := json.Unmarshal(data, &event); err != nil {
-				t.Error(err)
+			event, ok := Decode(data)
+			if !ok {
+				t.Errorf("invalid packet %x", data)
 			}
 			started <- event
 			return <-release

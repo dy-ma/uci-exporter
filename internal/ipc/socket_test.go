@@ -1,8 +1,7 @@
 package ipc
 
 import (
-	"bytes"
-	"encoding/json"
+	"encoding/hex"
 	"errors"
 	"math"
 	"net"
@@ -89,9 +88,9 @@ func TestDeliveryAfterRebind(t *testing.T) {
 			if err := send(2); err != nil {
 				t.Fatal(err)
 			}
-			var e Event
-			if err := json.Unmarshal(receive(t, c), &e); err != nil || e.ElapsedNS != 2 || e.Dropped != lost {
-				t.Fatalf("expected fresh summary with %d losses, got %+v: %v", lost, e, err)
+			e, ok := Decode(receive(t, c))
+			if !ok || e.ElapsedNS != 2 || e.Dropped != lost {
+				t.Fatalf("expected fresh summary with %d losses, got %+v", lost, e)
 			}
 		}
 		c.Close()
@@ -147,15 +146,18 @@ func TestWireFormat(t *testing.T) {
 	s.Offer(uci.Summary{Elapsed: 12 * time.Millisecond, Ponder: true, Aborted: true,
 		Depth: uci.Value{Present: true}, Nodes: uci.Value{Number: math.MaxUint64, Present: true}, TimeMS: uci.Value{Number: 20, Present: true}})
 	got := receive(t, c)
-	want := `{"schema":1,"engine":"miso","version":"51ee677","mode":"ponder","outcome":"aborted","elapsed_ns":12000000,"depth":0,"nodes":18446744073709551615,"time_ms":20,"dropped":0}`
-	if string(bytes.TrimSpace(got)) != want {
-		t.Fatalf("got %s, want %s", got, want)
+	// These independent wire vectors also check that the next packet
+	// overwrites flags and omits all optional values from the previous one.
+	want := "554349021f0407" + "001bb70000000000" + "0000000000000000" +
+		"0000000000000000" + "ffffffffffffffff" + "1400000000000000" + "6d69736f35316565363737"
+	if hex.EncodeToString(got) != want {
+		t.Fatalf("got %x, want %s", got, want)
 	}
 	s.Offer(uci.Summary{})
 	got = receive(t, c)
-	want = `{"schema":1,"engine":"miso","version":"51ee677","mode":"normal","outcome":"completed","elapsed_ns":0,"dropped":0}`
-	if string(bytes.TrimSpace(got)) != want {
-		t.Fatalf("got %s, want %s", got, want)
+	want = "55434902000407" + "0000000000000000" + "0000000000000000" + "6d69736f35316565363737"
+	if hex.EncodeToString(got) != want {
+		t.Fatalf("got %x, want %s", got, want)
 	}
 }
 
@@ -175,9 +177,10 @@ func TestEventSizeBound(t *testing.T) {
 	s.dropped.Store(math.MaxUint64)
 	v := uci.Value{Number: math.MaxUint64, Present: true}
 	s.Offer(uci.Summary{Elapsed: math.MaxInt64, Depth: v, Nodes: v, TimeMS: v})
-	var e Event
-	if err := json.Unmarshal(receive(t, c), &e); err != nil || e.Engine != label || e.Version != label || e.Dropped != math.MaxUint64 {
-		t.Fatalf("largest event failed to round-trip: %+v %v", e, err)
+	packet := receive(t, c)
+	e, ok := Decode(packet)
+	if len(packet) != maxBinarySize || !ok || e.Engine != label || e.Version != label || e.Dropped != math.MaxUint64 {
+		t.Fatalf("largest event failed to round-trip: %+v", e)
 	}
 }
 

@@ -71,6 +71,11 @@ removes its socket. After a crash, verify the listener is gone before
 removing a stale socket or choose a fresh path. The proxy tolerates a
 missing listener and resumes sending when one appears.
 
+When upgrading, **update `serve` before the proxies**. It reads both
+legacy JSON and [binary search summaries](docs/design.md#binary-schema-2).
+Older receivers discard binary messages. The UCI stream and Prometheus
+metrics are unchanged. See the [format comparison](docs/codec-benchmarks.md).
+
 Delivery is best effort. The proxy never waits to flush on exit, so
 aborted searches in particular can be undercounted. The collector keeps
 up to 256 distinct engine/version pairs per run. See the
@@ -89,6 +94,7 @@ go vet ./...
 go test ./...
 go test -race ./...
 go test -fuzz '^FuzzChunking$' -fuzztime=15s ./internal/uci
+go test -fuzz '^FuzzBinary$' -fuzztime=15s ./internal/ipc
 ```
 
 To run the optional engine checks, set one or both paths to local
