@@ -87,13 +87,19 @@ ambiguous. Discard the affected measurement and resume at a fresh `go`
 after the next `bestmove`. Never rewrite the exchange to repair it.
 
 Forward `quit` normally. On client stdin EOF, close engine stdin and
-continue draining stdout. Forward termination signals to the child,
-reap it and propagate its exit status or terminating signal. If the
-client disappears and the engine won't exit, use a bounded shutdown
-grace period followed by termination and forced cleanup. Engine exit
-must unblock shutdown even if client stdin remains open. Drain remaining
-engine output before classifying an unfinished search. Never wait for a
-telemetry acknowledgement on exit.
+continue draining stdout. A client can still be waiting for a long
+search. Check once per second after EOF for a closed output reader.
+On a detected disconnect or a failed output write, send the child
+SIGTERM. Allow one second after a termination request before SIGKILL.
+During ordinary exit, let a slow reader finish consuming the engine's
+final bytes. Never wait for another command from the client.
+
+Forward SIGINT, SIGHUP, SIGTERM and SIGQUIT to the direct child and
+reap it. Preserve normal exit codes. Re-raise SIGINT, SIGHUP, SIGTERM
+and SIGKILL when they killed the child. Use exit code `128 + signal`
+for other signals or if re-raising fails. A relay or launch failure
+returns 1. Drain engine output before classifying an unfinished search.
+Never wait for a telemetry acknowledgement on exit.
 
 ## What one search means
 
