@@ -5,10 +5,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"slices"
 	"syscall"
 	"time"
 
+	"uci-exporter/internal/collector"
 	"uci-exporter/internal/ipc"
 	"uci-exporter/internal/proxy"
 	"uci-exporter/internal/uci"
@@ -16,6 +18,35 @@ import (
 
 func main() {
 	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "serve" {
+		serve(args[1:])
+		return
+	}
+	if len(args) == 0 || args[0] != "proxy" {
+		fmt.Fprintln(os.Stderr, "usage: uci-exporter {proxy|serve} [flags]")
+		os.Exit(2)
+	}
+	proxyCommand(args[1:])
+}
+
+func serve(args []string) {
+	flags := flag.NewFlagSet("serve", flag.ExitOnError)
+	socket := flags.String("socket", "", "Unix datagram socket path (required)")
+	listen := flags.String("listen", "127.0.0.1:9090", "HTTP listen address")
+	flags.Parse(args)
+	if *socket == "" || *listen == "" || flags.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "usage: uci-exporter serve --socket=<path> [--listen=<host:port>]")
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	if err := collector.Serve(ctx, *socket, *listen, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "uci-exporter:", err)
+		os.Exit(1)
+	}
+}
+
+func proxyCommand(args []string) {
 	flags := flag.NewFlagSet("proxy", flag.ContinueOnError)
 	socket := flags.String("socket", "", "Unix datagram destination (omit to disable delivery)")
 	engine := flags.String("engine", "unknown", "engine label")
@@ -25,11 +56,11 @@ func main() {
 		flags.PrintDefaults()
 	}
 	sep := slices.Index(args, "--")
-	if sep < 1 || args[0] != "proxy" || sep+1 == len(args) {
+	if sep < 0 || sep+1 == len(args) {
 		flags.Usage()
 		os.Exit(2)
 	}
-	if err := flags.Parse(args[1:sep]); err != nil {
+	if err := flags.Parse(args[:sep]); err != nil {
 		os.Exit(2)
 	}
 	if flags.NArg() != 0 {

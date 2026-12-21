@@ -27,7 +27,7 @@ var engine, executable string
 
 func TestMain(m *testing.M) {
 	// Re-execute this test binary as the CLI, including race instrumentation.
-	if len(os.Args) > 1 && os.Args[1] == "proxy" {
+	if len(os.Args) > 1 && (os.Args[1] == "proxy" || os.Args[1] == "serve") {
 		main()
 		return
 	}

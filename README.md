@@ -1,15 +1,15 @@
 # uci-exporter
 
-A Prometheus exporter in development for chess engines that speak the
+A Prometheus exporter for chess engines that speak the
 [Universal Chess Interface (UCI)](https://backscattering.de/chess/uci/).
 
 The goal is to measure how an engine searches during real games. A user
 should be able to point an existing chess client at a wrapper and keep
 using their engine unchanged.
 
-**Status** — Phase 3 forwards the UCI exchange and can send search
-summaries to a local Unix datagram socket. The collector and Prometheus
-endpoint are still planned.
+**Status** — Phase 4 provides an end-to-end proxy and Prometheus
+collector. The offline checks use a scripted engine. Real-engine
+validation and performance testing under CPU contention remain planned.
 
 ## Run the proxy
 
@@ -34,21 +34,46 @@ through to the client. Closing stdin lets the engine finish responding.
 If the engine is unresponsive, close both pipes or send the proxy SIGTERM.
 The proxy manages the direct child only.
 
-## Send search summaries
+## Collect and scrape search metrics
 
-Point the proxy at a Unix datagram listener in a private directory. Pass
-all exporter flags before `--`. Without flags, the proxy continues to
-observe searches locally and discards the summaries.
+Start one collector in a terminal and leave it running across games.
+Choose a private directory trusted by the collector and its proxies.
+The default HTTP address is `127.0.0.1:9090`. Override it with
+`--listen` if that port is busy.
 
 ```sh
-./uci-exporter proxy --socket=/run/uci-exporter/events.sock \
-  --engine=miso --version=51ee677 -- /path/to/engine
+mkdir -p -m 700 .uci-run
+./uci-exporter serve --socket="$PWD/.uci-run/events.sock"
 ```
 
-The listener owns the socket. It can start late or restart while the
-engine is playing. The proxy drops measurements when delivery fails
-and never waits for a receiver on shutdown. See the
-[message format and loss accounting](docs/design.md#delivery-and-loss).
+From the same directory in another terminal, start the proxy with the
+test engine built above. Enter `go` and leave it running for the scrape.
+
+```sh
+./uci-exporter proxy --socket="$PWD/.uci-run/events.sock" \
+  --engine=fixture --version=dev -- ./uci-test-engine search testdata/search.uci
+```
+
+Open [the metrics endpoint](http://127.0.0.1:9090/metrics) or run
+`curl -fsS http://127.0.0.1:9090/metrics`. It starts empty. One fixture
+search should add 8,318 nodes, depth 3 and 0.020 reported seconds.
+Enter `quit` in the proxy terminal. The counters remain until the
+collector restarts.
+
+For a real client, replace the test engine and its arguments after
+`--` with the engine command. Use the same absolute socket path in both
+processes. Without exporter flags the proxy discards its summaries.
+
+The collector refuses to overwrite an existing path. A normal shutdown
+removes its socket. After a crash, verify the listener is gone before
+removing a stale socket or choose a fresh path. The proxy tolerates a
+missing listener and resumes sending when one appears.
+
+Delivery is best effort. The proxy never waits to flush on exit, so
+aborted searches in particular can be undercounted. The collector keeps
+up to 256 distinct engine/version pairs per run. See the
+[metric contract](docs/design.md#prometheus-contract) and
+[collector checks](docs/collector-checks.md).
 
 The optional labels each default to `unknown` and accept 1–64 bytes of
 UTF-8. Both require `--socket` when specified. Use a filesystem path

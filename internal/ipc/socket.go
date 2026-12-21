@@ -1,11 +1,14 @@
 package ipc
 
 import (
+	"errors"
 	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 )
+
+var errSocketPath = errors.New("--socket requires a nonempty filesystem path within the OS length limit and cannot start with @")
 
 // A leading @ selects Linux's abstract namespace, outside filesystem
 // permissions. Reserve a byte for the pathname terminator on both platforms.

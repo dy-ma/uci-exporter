@@ -1,7 +1,7 @@
 # UCI exporter design for v0.1
 
-**Status** — Forwarding, search observation and datagram delivery are
-implemented. The collector is proposed. The [design brief](design-brief.md)
+**Status** — The proxy and collector are implemented through Phase 4.
+The [design brief](design-brief.md)
 records the original observations. The
 [implementation plan](implementation-plan.md) defines the tests and
 performance experiments.
@@ -28,7 +28,7 @@ UCI client  <---- stdin/stdout ---->  proxy  <---- pipes ---->  engine
 Prometheus  ---- GET /metrics ---->   serve
 ```
 
-These proposed commands use a socket in a private directory shared by
+These commands use a socket in a private directory shared by
 the two processes.
 
 ```sh
@@ -43,7 +43,7 @@ serves all local proxies and keeps aggregates in memory across engine
 exits. Restarting it resets counters and histograms. Proxies keep playing.
 
 Both modes use an explicit socket path for delivery. Running the proxy
-without flags disables delivery. The planned HTTP listener defaults to
+without flags disables delivery. The HTTP listener defaults to
 loopback as shown. The optional engine and version flags default to
 `unknown`. Use stable operator-supplied values for comparisons. UCI
 `id name` can omit a revision, and a path can reveal private information.
@@ -158,7 +158,16 @@ revision. `mode` is `normal` or `ponder`, and `outcome` is `completed` or
 preserving explicit zero values. The sender takes labels only from the
 two configured flags and never includes raw lines, moves, positions,
 game IDs or engine arguments. Use stable labels without secrets.
-The collector should reject oversized, invalid or unknown-schema messages.
+The collector reads one datagram per event and accepts a complete JSON
+object with or without the sender's final newline. It discards oversized
+or malformed packets, including unknown schemas, duplicate or unexpected
+keys, null values and missing required fields.
+
+Use a trusted directory where only the collector and intended senders
+can modify entries. The collector never replaces an existing path.
+On normal shutdown it checks the socket's filesystem identity before
+unlinking it. This check and unlink are separate filesystem operations.
+After a forced shutdown a stale socket can prevent restart.
 
 Track queue overflow and failed sends locally. The worker snapshots and
 clears pending losses before encoding `dropped`. On failure it adds the
@@ -187,6 +196,17 @@ Keep labels independent of game or process identity. Use the same time
 buckets for both durations, with resolution around short searches such
 as 20 ms. Their observation counts can differ. Read the node counter as
 reported search work. It cannot measure CPU time.
+
+Each collector uses an in-memory registry, exposed at `GET /metrics`.
+Only the six UCI metric families are registered. Series appear on the
+first relevant observation. A scrape during an update can see different
+metrics at slightly different points in that update.
+
+To bound label growth, the collector accepts the first 256 distinct
+engine/version pairs per process. It logs a single warning when the
+limit is exceeded and continues updating known pairs. Rejected events
+do not contribute to the proxy-reported drop counter. Restarting the
+collector resets the registry and the identity limit together.
 
 Defer scores, NPS, hash and tablebase statistics, game and account data,
 durable storage, dashboards and deployment packaging. The first release

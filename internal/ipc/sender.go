@@ -40,15 +40,19 @@ type Sender struct {
 	dropped atomic.Uint64
 }
 
+func validLabel(label string) bool {
+	return len(label) > 0 && len(label) <= 64 && utf8.ValidString(label)
+}
+
 // Start launches delivery without opening or probing the socket on the caller.
 // Canceling ctx stops the worker without requiring a queue flush.
 func Start(ctx context.Context, path, engine, version string) (*Sender, error) {
 	if !validPath(path) {
-		return nil, errors.New("--socket requires a nonempty filesystem path within the OS length limit and cannot start with @")
+		return nil, errSocketPath
 	}
 	// Even with six-byte JSON escapes, two 64-byte labels fit in one event.
 	for _, label := range []string{engine, version} {
-		if len(label) == 0 || len(label) > 64 || !utf8.ValidString(label) {
+		if !validLabel(label) {
 			return nil, errors.New("engine and version must each be 1-64 bytes of UTF-8")
 		}
 	}
