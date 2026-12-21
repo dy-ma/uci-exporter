@@ -7,11 +7,13 @@ The goal is to measure how an engine searches during real games. A user
 should be able to point an existing chess client at a wrapper and keep
 using their engine unchanged.
 
-**Status** — The proxy and collector passed offline checks with Miso
-and Stockfish 19. The 100 µs added p99 latency target remains open.
-See the [Linux performance investigation](docs/performance-investigation.md)
-and [initial validation report](docs/validation.md) before using the
-exporter for time-sensitive games.
+**Status** — v0.1 candidate for offline evaluation. The [binary-only
+build](docs/release-validation.md) preserved every scripted reply and
+completed eight offline Miso games and eight low-clock continuations
+without a timeout. It missed the 100 µs added p99 target. Under
+sustained CPU throttling the gap at p99.9 reached 24 ms. Leave CPU
+headroom for the engine and proxy, and test your own time controls
+before using the exporter in competitive games.
 
 ## Run the proxy
 
