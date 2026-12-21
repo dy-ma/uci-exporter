@@ -3,25 +3,40 @@
 A Prometheus exporter for chess engines that speak the
 [Universal Chess Interface (UCI)](https://backscattering.de/chess/uci/).
 
-The goal is to measure how an engine searches during real games. A user
-should be able to point an existing chess client at a wrapper and keep
-using their engine unchanged.
+Measure search depth, nodes and elapsed time without modifying your
+engine or chess client. One executable runs in two modes. `proxy` sits
+between the client and engine. `serve` collects search summaries and
+exposes Prometheus metrics across games.
 
-**Status** — v0.1 candidate for offline evaluation. The [binary-only
-build](docs/release-validation.md) preserved every scripted reply and
-completed eight offline Miso games and eight low-clock continuations
-without a timeout. It missed the 100 µs added p99 target. Under
-sustained CPU throttling the gap at p99.9 reached 24 ms. Leave CPU
-headroom for the engine and proxy, and test your own time controls
-before using the exporter in competitive games.
+## Install
 
-## Run the proxy
+Download the [v0.1.0 release](https://github.com/dy-ma/uci-exporter/releases/tag/v0.1.0)
+for Linux (amd64 or arm64) or macOS (Apple silicon). Verify the file
+against `SHA256SUMS`, rename it to `uci-exporter` and run
+`chmod +x uci-exporter`. The binaries are unsigned.
 
-Build with Go 1.25 or later on Linux or macOS. Pass the engine executable
-and its arguments after `--`.
+To build from source with Go 1.25 or later, run the following command
+from the repository root on Linux or macOS.
 
 ```sh
 go build -o uci-exporter ./cmd/uci-exporter
+```
+
+## Timing considerations
+
+The [validation runs](docs/release-validation.md) preserved every
+scripted reply and completed eight offline Miso games and eight
+low-clock continuations without a timeout. The proxy missed the
+100 µs added p99 target. Under sustained CPU throttling the gap at
+p99.9 reached 24 ms. Leave CPU headroom for the engine and proxy,
+and test your own time controls before using the exporter in
+competitive games.
+
+## Run the proxy
+
+Pass the engine executable and its arguments after `--`.
+
+```sh
 ./uci-exporter proxy -- /path/to/engine
 ```
 
