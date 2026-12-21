@@ -42,6 +42,9 @@ telemetry delivery remain to be measured.
 
 ## Reproduce
 
+These commands apply to Phase 2 at commit `4b61456`. Later revisions
+also include the [delivery benchmarks](delivery-benchmarks.md).
+
 ```sh
 go test -run '^$' -bench 'RoundTrip$' -benchtime=100000x -benchmem ./cmd/uci-exporter
 for mode in proxy forward-only direct; do

@@ -7,9 +7,8 @@ The goal is to measure how an engine searches during real games. A user
 should be able to point an existing chess client at a wrapper and keep
 using their engine unchanged.
 
-**Status** — Phase 2 observes searches while forwarding the UCI exchange.
-The proxy tracks elapsed time, depth, reported milliseconds and cumulative
-nodes. It currently discards each summary. The collector and Prometheus
+**Status** — Phase 3 forwards the UCI exchange and can send search
+summaries to a local Unix datagram socket. The collector and Prometheus
 endpoint are still planned.
 
 ## Run the proxy
@@ -35,6 +34,27 @@ through to the client. Closing stdin lets the engine finish responding.
 If the engine is unresponsive, close both pipes or send the proxy SIGTERM.
 The proxy manages the direct child only.
 
+## Send search summaries
+
+Point the proxy at a Unix datagram listener in a private directory. Pass
+all exporter flags before `--`. Without flags, the proxy continues to
+observe searches locally and discards the summaries.
+
+```sh
+./uci-exporter proxy --socket=/run/uci-exporter/events.sock \
+  --engine=miso --version=51ee677 -- /path/to/engine
+```
+
+The listener owns the socket. It can start late or restart while the
+engine is playing. The proxy drops measurements when delivery fails
+and never waits for a receiver on shutdown. See the
+[message format and loss accounting](docs/design.md#delivery-and-loss).
+
+The optional labels each default to `unknown` and accept 1–64 bytes of
+UTF-8. Both require `--socket` when specified. Use a filesystem path
+up to 103 bytes on macOS or 107 on Linux. Paths beginning with `@`
+are unsupported. Invalid flags fail before the engine starts.
+
 ## Development
 
 ```sh
@@ -44,10 +64,10 @@ go test -race ./...
 go test -fuzz '^FuzzChunking$' -fuzztime=15s ./internal/uci
 ```
 
-The [observer benchmarks](docs/observer-benchmarks.md) compare direct
-pipes, forwarding alone and forwarding with search observation. The
-[original forwarding baseline](docs/forwarding-baseline.md) records
-Phase 1.
+The [delivery benchmarks](docs/delivery-benchmarks.md) cover healthy,
+absent and stalled receivers. Earlier measurements isolate
+[search observation](docs/observer-benchmarks.md) and
+[forwarding](docs/forwarding-baseline.md).
 
 Start with the [design brief](docs/design-brief.md) for the measurement
 that motivated the project. The [v0.1 design](docs/design.md) describes

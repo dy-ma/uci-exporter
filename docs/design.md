@@ -1,7 +1,7 @@
 # UCI exporter design for v0.1
 
-**Status** — Forwarding and search observation are implemented. Telemetry
-delivery and collection are proposed. The [design brief](design-brief.md)
+**Status** — Forwarding, search observation and datagram delivery are
+implemented. The collector is proposed. The [design brief](design-brief.md)
 records the original observations. The
 [implementation plan](implementation-plan.md) defines the tests and
 performance experiments.
@@ -42,7 +42,8 @@ zero searches, one game or many games. The separately started collector
 serves all local proxies and keeps aggregates in memory across engine
 exits. Restarting it resets counters and histograms. Proxies keep playing.
 
-Both modes take an explicit socket path. The HTTP listener defaults to
+Both modes use an explicit socket path for delivery. Running the proxy
+without flags disables delivery. The planned HTTP listener defaults to
 loopback as shown. The optional engine and version flags default to
 `unknown`. Use stable operator-supplied values for comparisons. UCI
 `id name` can omit a revision, and a path can reveal private information.
@@ -136,21 +137,33 @@ is an observed duration.
 
 ## Delivery and loss
 
-Each proxy offers a fixed-size summary to a bounded in-memory queue with
+Each proxy offers a fixed-size summary to a 64-entry in-memory queue with
 a nonblocking send. A full queue drops the new summary. A single worker
 encodes one versioned JSON datagram per summary and sends it to the socket
 path with a nonblocking system call. Address each send by path so a new
 collector can receive the next search after a restart. No retries, disk
 spool or replay.
 
-The v1 message carries engine, version, mode, outcome, elapsed nanoseconds,
-optional depth, nodes and reported milliseconds, and known drops since the
-last successful send. Omission preserves missing values. Never transmit
-raw lines, moves, positions, command arguments, game IDs or credentials.
-Reject oversized, invalid or unknown-version messages at the collector.
+Each datagram contains one JSON object with a trailing newline, at most
+1,024 bytes total. The example uses the search above with 25 ms of
+observed wall time and 20 ms reported by the engine.
 
-Track queue overflow and failed sends locally. Carry pending losses on a
-later successful send, retaining them across failed attempts. This gives a
+```json
+{"schema":1,"engine":"miso","version":"51ee677","mode":"normal","outcome":"completed","elapsed_ns":25000000,"depth":3,"nodes":8318,"time_ms":20,"dropped":0}
+```
+
+`schema` identifies the wire format. `version` identifies the engine
+revision. `mode` is `normal` or `ponder`, and `outcome` is `completed` or
+`aborted`. Omit missing `depth`, `nodes` and `time_ms` fields while
+preserving explicit zero values. The sender takes labels only from the
+two configured flags and never includes raw lines, moves, positions,
+game IDs or engine arguments. Use stable labels without secrets.
+The collector should reject oversized, invalid or unknown-schema messages.
+
+Track queue overflow and failed sends locally. The worker snapshots and
+clears pending losses before encoding `dropped`. On failure it adds the
+snapshot and the failed event back to the counter. New losses during
+the send stay pending for the next event. This gives a
 **lower bound**. A proxy can exit with unsent data, and a successful send
 doesn't prove that the collector processed the datagram. A short-lived
 proxy may lose its final summary. Document these gaps when comparing runs.
