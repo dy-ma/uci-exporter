@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -73,7 +74,10 @@ func main() {
 		}
 		scanner := bufio.NewScanner(os.Stdin)
 		for scanner.Scan() {
-			switch scanner.Text() {
+			cmd, _, _ := strings.Cut(scanner.Text(), " ")
+			switch cmd {
+			case "position":
+				continue
 			case "go":
 				os.Stdout.Write(reply)
 			case "quit":

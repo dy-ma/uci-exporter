@@ -60,7 +60,7 @@ func TestDeliveryAfterRebind(t *testing.T) {
 	go func() {
 		d := newDestination(path)
 		defer d.close()
-		s.run(ctx, "example", "dev", func(data []byte) error {
+		s.run(ctx, Labels{"example", "dev", "rapid", "10+5"}, func(data []byte) error {
 			err := d.send(data)
 			result <- err
 			return err
@@ -89,7 +89,7 @@ func TestDeliveryAfterRebind(t *testing.T) {
 				t.Fatal(err)
 			}
 			e, ok := Decode(receive(t, c))
-			if !ok || e.ElapsedNS != 2 || e.Dropped != lost {
+			if !ok || e.Elapsed.Nanoseconds() != 2 || e.Dropped != lost {
 				t.Fatalf("expected fresh summary with %d losses, got %+v", lost, e)
 			}
 		}
@@ -136,7 +136,7 @@ func TestNonblockingSendToFullSocket(t *testing.T) {
 func TestWireFormat(t *testing.T) {
 	path := socketPath(t)
 	c := listen(t, path)
-	s, err := Start(t.Context(), path, "miso", "51ee677")
+	s, err := Start(t.Context(), path, Labels{"miso", "51ee677", "a", "b"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,14 +148,14 @@ func TestWireFormat(t *testing.T) {
 	got := receive(t, c)
 	// These independent wire vectors also check that the next packet
 	// overwrites flags and omits all optional values from the previous one.
-	want := "554349021f0407" + "001bb70000000000" + "0000000000000000" +
-		"0000000000000000" + "ffffffffffffffff" + "1400000000000000" + "6d69736f35316565363737"
+	want := "554349031f0004070101" + "001bb70000000000" + "0000000000000000" +
+		"0000000000000000" + "ffffffffffffffff" + "1400000000000000" + "6d69736f353165653637376162"
 	if hex.EncodeToString(got) != want {
 		t.Fatalf("got %x, want %s", got, want)
 	}
 	s.Offer(uci.Summary{})
 	got = receive(t, c)
-	want = "55434902000407" + "0000000000000000" + "0000000000000000" + "6d69736f35316565363737"
+	want = "55434903000004070101" + "0000000000000000" + "0000000000000000" + "6d69736f353165653637376162"
 	if hex.EncodeToString(got) != want {
 		t.Fatalf("got %x, want %s", got, want)
 	}
@@ -164,19 +164,19 @@ func TestWireFormat(t *testing.T) {
 func TestEventSizeBound(t *testing.T) {
 	path := socketPath(t)
 	for _, label := range []string{"", strings.Repeat("x", 65), "\xff"} {
-		if _, err := Start(t.Context(), path, label, "ok"); err == nil {
+		if _, err := Start(t.Context(), path, Labels{label, "ok", "blitz", "3+2"}); err == nil {
 			t.Error("accepted invalid label")
 		}
 	}
 	c := listen(t, path)
 	label := strings.Repeat("\x01", 64)
-	s, err := Start(t.Context(), path, label, label)
+	s, err := Start(t.Context(), path, Labels{label, label, label, label})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.dropped.Store(math.MaxUint64)
 	v := uci.Value{Number: math.MaxUint64, Present: true}
-	s.Offer(uci.Summary{Elapsed: math.MaxInt64, Depth: v, Nodes: v, TimeMS: v})
+	s.Offer(uci.Summary{Elapsed: math.MaxInt64, Depth: v, Nodes: v, TimeMS: v, Limits: fullLimits(v)})
 	packet := receive(t, c)
 	e, ok := Decode(packet)
 	if len(packet) != MaxDatagram || !ok || e.Engine != label || e.Version != label || e.Dropped != math.MaxUint64 {
@@ -187,7 +187,7 @@ func TestEventSizeBound(t *testing.T) {
 func TestPathSyntax(t *testing.T) {
 	size := len(unix.RawSockaddrUnix{}.Path)
 	for _, path := range []string{"", "@abstract", "a\x00b", strings.Repeat("a", size)} {
-		if _, err := Start(t.Context(), path, "engine", "dev"); err == nil {
+		if _, err := Start(t.Context(), path, Labels{"engine", "dev", "unknown", "unknown"}); err == nil {
 			t.Errorf("accepted invalid socket path %q", path)
 		}
 	}

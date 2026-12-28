@@ -1,8 +1,8 @@
 # Phase 7 telemetry format comparison
 
-The proxy and `serve` now use only [binary schema 2](design.md#binary-schema-2)
-on their Unix datagram socket. The CLI, UCI stream, queue capacity,
-nonblocking send policy and Prometheus contract are unchanged.
+These measurements compare JSON with binary schema 2 from v0.1.0.
+The [current socket format](design.md#binary-schema-3) adds game
+labels and search limits. Its packet sizes and timings can differ.
 
 **The main benefit was fewer missed measurements under sustained
 traffic.** With the binary format, the sidecar used 38% less CPU time

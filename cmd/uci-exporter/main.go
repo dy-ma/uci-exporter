@@ -49,8 +49,11 @@ func serve(args []string) {
 func proxyCommand(args []string) {
 	flags := flag.NewFlagSet("proxy", flag.ContinueOnError)
 	socket := flags.String("socket", "", "Unix datagram destination (omit to disable delivery)")
-	engine := flags.String("engine", "unknown", "engine label")
-	version := flags.String("version", "unknown", "engine version label")
+	var labels ipc.Labels
+	flags.StringVar(&labels.Engine, "engine", "unknown", "engine label")
+	flags.StringVar(&labels.Version, "version", "unknown", "engine version label")
+	flags.StringVar(&labels.GameType, "game-type", "unknown", "game speed for this proxy, e.g. blitz")
+	flags.StringVar(&labels.TimeControl, "time-control", "unknown", "starting time control for this proxy, e.g. 3+2")
 	flags.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: uci-exporter proxy [flags] -- <engine> [args...]")
 		flags.PrintDefaults()
@@ -71,7 +74,7 @@ func proxyCommand(args []string) {
 	emit := func(uci.Summary) {}
 	if flags.NFlag() > 0 {
 		// The process owns the sender. Exit never waits for a final flush.
-		sender, err := ipc.Start(context.Background(), *socket, *engine, *version)
+		sender, err := ipc.Start(context.Background(), *socket, labels)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "uci-exporter:", err)
 			os.Exit(2)

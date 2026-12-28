@@ -3,48 +3,58 @@ package ipc
 import (
 	"encoding/binary"
 	"math/bits"
+	"time"
 
 	"uci-exporter/internal/uci"
 )
 
 const (
-	schemaVersion = 2
-
+	schemaVersion = 3
 	magic         = "UCI"
-	headerSize    = 7               // magic, schema, flags, two label lengths
+	headerSize    = 10              // magic, schema, flags, four label lengths
 	fixedSize     = headerSize + 16 // elapsed nanoseconds and dropped count
 	maxLabelBytes = 64
-	MaxDatagram   = fixedSize + 3*8 + 2*maxLabelBytes
+	observations  = 9
+	MaxDatagram   = fixedSize + observations*8 + 4*maxLabelBytes
 )
 
 const (
-	ponderFlag byte = 1 << iota
+	ponderFlag uint16 = 1 << iota
 	abortedFlag
-	depthFlag
-	nodesFlag
-	timeFlag
-	optionalFlags = depthFlag | nodesFlag | timeFlag
+	firstValueFlag
+	optionalFlags = ((1 << observations) - 1) * firstValueFlag
 	knownFlags    = ponderFlag | abortedFlag | optionalFlags
 )
 
-// Event is a decoded search summary. The three optional fields distinguish
-// missing observations from reported zeros. No protocol text crosses the socket.
-type Event struct {
-	Engine    string
-	Version   string
-	Mode      string
-	Outcome   string
-	ElapsedNS int64
-	Depth     *uint64
-	Nodes     *uint64
-	TimeMS    *uint64
-	Dropped   uint64
+// Labels is fixed for the lifetime of a proxy.
+type Labels struct {
+	Engine, Version, GameType, TimeControl string
 }
 
-// encodeBinary uses the sending worker's buffer. Start has already validated
-// both labels. Only the worker serializes events, never the pipe pumps.
-func encodeBinary(buf *[MaxDatagram]byte, engine, version string, s uci.Summary, dropped uint64) []byte {
-	var flags byte
+func (l Labels) valid() bool {
+	return validLabel(l.Engine) && validLabel(l.Version) && validLabel(l.GameType) && validLabel(l.TimeControl)
+}
+
+// Event owns its labels and observations after the receive buffer is reused.
+type Event struct {
+	Labels
+	uci.Summary
+	Dropped uint64
+}
+
+// The order of the optional values defines both the presence bits and the
+// payload layout. Keep it identical on the two sides of the socket.
+func values(s *uci.Summary) [observations]*uci.Value {
+	l := &s.Limits
+	return [observations]*uci.Value{
+		&s.Depth, &s.Nodes, &s.TimeMS,
+		&l.ClockMS, &l.OpponentMS, &l.IncrementMS, &l.MoveTimeMS, &l.Depth, &l.Nodes,
+	}
+}
+
+// encodeBinary runs on the sender worker, never on the pipe pumps.
+func encodeBinary(buf *[MaxDatagram]byte, labels Labels, s uci.Summary, dropped uint64) []byte {
+	var flags uint16
 	if s.Ponder {
 		flags |= ponderFlag
 	}
@@ -53,24 +63,21 @@ func encodeBinary(buf *[MaxDatagram]byte, engine, version string, s uci.Summary,
 	}
 	copy(buf[:], magic)
 	buf[3] = schemaVersion
-	buf[5], buf[6] = byte(len(engine)), byte(len(version))
+	buf[6], buf[7] = byte(len(labels.Engine)), byte(len(labels.Version))
+	buf[8], buf[9] = byte(len(labels.GameType)), byte(len(labels.TimeControl))
 	data := binary.LittleEndian.AppendUint64(buf[:headerSize], uint64(s.Elapsed))
 	data = binary.LittleEndian.AppendUint64(data, dropped)
-	if s.Depth.Present {
-		flags |= depthFlag
-		data = binary.LittleEndian.AppendUint64(data, s.Depth.Number)
+	for i, v := range values(&s) {
+		if v.Present {
+			flags |= firstValueFlag << i
+			data = binary.LittleEndian.AppendUint64(data, v.Number)
+		}
 	}
-	if s.Nodes.Present {
-		flags |= nodesFlag
-		data = binary.LittleEndian.AppendUint64(data, s.Nodes.Number)
-	}
-	if s.TimeMS.Present {
-		flags |= timeFlag
-		data = binary.LittleEndian.AppendUint64(data, s.TimeMS.Number)
-	}
-	buf[4] = flags
-	data = append(data, engine...)
-	return append(data, version...)
+	binary.LittleEndian.PutUint16(buf[4:], flags)
+	data = append(data, labels.Engine...)
+	data = append(data, labels.Version...)
+	data = append(data, labels.GameType...)
+	return append(data, labels.TimeControl...)
 }
 
 // Decode accepts exactly one complete binary search summary.
@@ -78,50 +85,33 @@ func Decode(data []byte) (Event, bool) {
 	if len(data) < fixedSize || len(data) > MaxDatagram || string(data[:3]) != magic || data[3] != schemaVersion {
 		return Event{}, false
 	}
-	flags, ne, nv := data[4], int(data[5]), int(data[6])
-	labelsAt := fixedSize + 8*bits.OnesCount8(flags&optionalFlags)
-	if flags&^knownFlags != 0 || len(data) != labelsAt+ne+nv {
+	flags := binary.LittleEndian.Uint16(data[4:])
+	labelsAt := fixedSize + 8*bits.OnesCount16(flags&optionalFlags)
+	engineEnd := int(data[6])
+	versionEnd := engineEnd + int(data[7])
+	gameEnd := versionEnd + int(data[8])
+	if flags&^knownFlags != 0 || len(data) != labelsAt+gameEnd+int(data[9]) {
 		return Event{}, false
 	}
 	elapsed := int64(binary.LittleEndian.Uint64(data[headerSize:]))
 	if elapsed < 0 {
 		return Event{}, false
 	}
-
-	// Own the labels after Receive reuses its buffer. Validate each split
-	// separately, including UTF-8 sequences straddling the boundary.
 	labels := string(data[labelsAt:])
 	e := Event{
-		Engine: labels[:ne], Version: labels[ne:],
-		Mode: "normal", Outcome: "completed", ElapsedNS: elapsed,
+		Labels:  Labels{labels[:engineEnd], labels[engineEnd:versionEnd], labels[versionEnd:gameEnd], labels[gameEnd:]},
+		Summary: uci.Summary{Elapsed: time.Duration(elapsed), Ponder: flags&ponderFlag != 0, Aborted: flags&abortedFlag != 0},
 		Dropped: binary.LittleEndian.Uint64(data[headerSize+8:]),
 	}
-	if !validLabel(e.Engine) || !validLabel(e.Version) {
+	if !e.Labels.valid() {
 		return Event{}, false
 	}
-	if flags&ponderFlag != 0 {
-		e.Mode = "ponder"
-	}
-	if flags&abortedFlag != 0 {
-		e.Outcome = "aborted"
-	}
-	if flags&optionalFlags == 0 {
-		return e, true
-	}
-	// All present observations share one allocation.
-	var values [3]uint64
-	next := 0
-	read := func(flag byte) *uint64 {
-		if flags&flag == 0 {
-			return nil
+	pos := fixedSize
+	for i, v := range values(&e.Summary) {
+		if flags&(firstValueFlag<<i) != 0 {
+			*v = uci.Value{Number: binary.LittleEndian.Uint64(data[pos:]), Present: true}
+			pos += 8
 		}
-		v := &values[next]
-		*v = binary.LittleEndian.Uint64(data[fixedSize+8*next:])
-		next++
-		return v
 	}
-	e.Depth = read(depthFlag)
-	e.Nodes = read(nodesFlag)
-	e.TimeMS = read(timeFlag)
 	return e, true
 }

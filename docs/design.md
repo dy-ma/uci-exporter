@@ -1,4 +1,4 @@
-# UCI exporter design for v0.1
+# UCI exporter design
 
 **Status** — The proxy and collector are implemented through Phase 4.
 The [design brief](design-brief.md)
@@ -44,8 +44,8 @@ exits. Restarting it resets counters and histograms. Proxies keep playing.
 
 Both modes use an explicit socket path for delivery. Running the proxy
 without flags disables delivery. The HTTP listener defaults to
-loopback as shown. The optional engine and version flags default to
-`unknown`. Use stable operator-supplied values for comparisons. UCI
+loopback as shown. Engine, version, game type and time control default
+to `unknown`. Use stable operator-supplied values for comparisons. UCI
 `id name` can omit a revision, and a path can reveal private information.
 
 ### Why this shape
@@ -83,8 +83,8 @@ Do no socket I/O, formatting, logging or per-line allocation in the pumps.
 The input pump publishes the search start **before** writing the end of a
 `go` command. The output pump owns the reported fields and closes the
 search **before** exposing the end of `bestmove` to the client. Use a
-single preallocated slot with atomic publication for the start time and
-mode. The output pump releases the slot once it has copied the summary.
+single preallocated slot with atomic publication for the start time,
+mode and requested limits. The output pump releases the slot once it has copied the summary.
 This preserves order even when an engine replies immediately or a
 client starts the next search immediately. An overlapping `go` is
 ambiguous. Discard the affected measurement and resume at a fresh `go`
@@ -135,6 +135,23 @@ Keep depth as reported. Measure wall time independently from `go` to
 `bestmove`. Neither a requested `movetime` nor the remaining game clock
 is an observed duration.
 
+### Starting conditions
+
+The client supplies `--game-type` and `--time-control` once per proxy.
+A remaining clock cannot reliably identify the original time control.
+Keep the supplied values across `ucinewgame` and clear the side to move.
+
+A `position` replaces the previous turn. Start with White for `startpos`
+or the active color of a six-field FEN, then toggle once per move token
+after `moves`. This assumes a well-formed move list. The observer does
+not validate chess legality. If the turn is unknown, omit both clock
+samples and the increment. Never guess the side from the clock values.
+
+Each `go` starts fresh. Read `wtime`, `btime`, `winc`, `binc`, `movetime`,
+`depth` and `nodes` as unsigned integers. Keep the last valid occurrence
+of each field, including zero. Clocks reflect the values sent to the
+engine, which may already include a client's overhead adjustment.
+
 ## Delivery and loss
 
 Each proxy offers a fixed-size summary to a 64-entry in-memory queue with
@@ -144,29 +161,30 @@ path with a nonblocking system call. Address each send by path so a new
 collector can receive the next search after a restart. No retries, disk
 spool or replay.
 
-### Binary schema 2
+### Binary schema 3
 
-The proxy sends one packet of 25–175 bytes. The engine revision label
-is independent of the schema version. There is no padding or terminator.
+The proxy sends one packet of 30–354 bytes. Deploy the same build on
+both ends. Schema 2 and 3 receivers reject each other's packets.
 All integers wider than one byte use little-endian byte order.
 
 | Offset | Size | Field |
 | ---: | ---: | --- |
 | 0 | 3 | ASCII `UCI` |
-| 3 | 1 | Schema byte `0x02` |
-| 4 | 1 | Flags, as defined below |
-| 5 | 1 | Engine label length in bytes |
-| 6 | 1 | Revision label length in bytes |
-| 7 | 8 | Observed elapsed nanoseconds, nonnegative signed 64-bit |
-| 15 | 8 | Dropped summaries, unsigned 64-bit |
-| 23 | 0–24 | Present fields only, in order of depth, nodes, engine time in milliseconds. Each is unsigned 64-bit. |
-| After observations | 2–128 | Engine label followed by revision label, each 1–64 bytes of UTF-8 |
+| 3 | 1 | Schema byte `0x03` |
+| 4 | 2 | Flags |
+| 6 | 4 | One length byte each for engine, version, game type and time control |
+| 10 | 8 | Observed elapsed nanoseconds, nonnegative signed 64-bit |
+| 18 | 8 | Dropped summaries, unsigned 64-bit |
+| 26 | 0–72 | Present observations, each an unsigned 64-bit integer in bit order |
+| After observations | 4–256 | Labels in length-byte order, each 1–64 bytes of UTF-8 |
 
-Bit 0 indicates ponder and bit 1 indicates an aborted search. Clear
-bits mean normal and completed respectively. Bits 2, 3 and 4 indicate
-the presence of depth, nodes and engine time. A present zero takes
-eight bytes. Bits 5–7 must be zero. The receiver rejects unknown
-schemas, bad flags, invalid labels, negative elapsed times, truncated
+Bit 0 indicates ponder and bit 1 indicates an aborted search. Bits 2–10
+indicate reported depth, reported nodes, reported time, moving side's
+clock, opponent clock, moving side's increment, requested move time,
+depth limit and node limit, respectively. All time observations in this
+list use milliseconds. A present zero takes eight bytes. Bits 11–15
+must be zero. The receiver rejects unknown schemas, bad flags,
+invalid labels, negative elapsed times, truncated
 packets and trailing data. The labels come only from configured flags.
 No raw lines, moves, positions, game IDs or engine arguments are sent.
 Use stable labels without secrets.
@@ -189,7 +207,8 @@ proxy may lose its final summary. Document these gaps when comparing runs.
 
 ## Prometheus contract
 
-All search series use `engine` and `version`. Only the search counter
+All series use `engine`, `version`, `game_type` and `time_control`.
+Only the search counter
 adds `mode` (`normal`, `ponder`) and `outcome` (`completed`, `aborted`).
 Record distributions and nodes for completed normal searches only.
 
@@ -199,8 +218,14 @@ Record distributions and nodes for completed normal searches only.
 | `uci_search_duration_seconds` | Histogram | Monotonic elapsed time observed by the proxy. |
 | `uci_search_reported_duration_seconds` | Histogram | Last reported `time` divided by 1,000, when present. |
 | `uci_search_depth` | Histogram | Last reported depth in plies, when present. |
+| `uci_search_clock_seconds` | Histogram | Time remaining for the side to move at search start. |
+| `uci_search_opponent_clock_seconds` | Histogram | Time remaining for the other player at search start. |
+| `uci_search_increment_seconds` | Histogram | Increment for the side to move. |
+| `uci_search_movetime_seconds` | Histogram | Fixed move time requested by the client. |
+| `uci_search_depth_limit` | Histogram | Depth requested by the client in plies. |
+| `uci_search_node_limit` | Histogram | Node count limit requested by the client. |
 | `uci_search_nodes_total` | Counter | Add the last reported node count once, when present. |
-| `uci_telemetry_dropped_total` | Counter | Known lost summaries reported by that engine and version. |
+| `uci_telemetry_dropped_total` | Counter | Known lost summaries reported by that label combination. |
 
 Keep labels independent of game or process identity. Use the same time
 buckets for both durations, with resolution around short searches such
@@ -208,16 +233,13 @@ as 20 ms. Their observation counts can differ. Read the node counter as
 reported search work. It cannot measure CPU time.
 
 Each collector uses an in-memory registry, exposed at `GET /metrics`.
-Only the six UCI metric families are registered. Series appear on the
+Only UCI metric families are registered. Series appear on the
 first relevant observation. A scrape during an update can see different
 metrics at slightly different points in that update.
 
 To bound label growth, the collector accepts the first 256 distinct
-engine/version pairs per process. It logs a single warning when the
-limit is exceeded and continues updating known pairs. Rejected events
+combinations of the four labels per process. It logs a single warning
+when the limit is exceeded and continues updating known combinations.
+Rejected events
 do not contribute to the proxy-reported drop counter. Restarting the
 collector resets the registry and the identity limit together.
-
-Defer scores, NPS, hash and tablebase statistics, game and account data,
-durable storage, dashboards and deployment packaging. The first release
-should establish trustworthy search measurements and quantify their cost.

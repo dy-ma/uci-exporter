@@ -50,7 +50,29 @@ func TestTranscripts(t *testing.T) {
 		{"design example", []string{
 			"position startpos\ngo movetime 50\n",
 			string(example),
-		}, []Summary{{Elapsed: tick, Depth: value(3), Nodes: value(8318), TimeMS: value(20)}}},
+		}, []Summary{{Elapsed: tick, Depth: value(3), Nodes: value(8318), TimeMS: value(20), Limits: Limits{MoveTimeMS: value(50)}}}},
+		{"clock follows side to move", []string{
+			"position startpos moves e2e4\ngo wtime 32123 btime 0 winc 1000 binc 2000 depth 7 nodes 4000\n", "info depth 2 nodes 20\nbestmove e7e5\n",
+			"position startpos moves e2e4 e7e5\ngo wtime 31990 btime 1500 winc 0\n", "bestmove g1f3\n",
+			"go movetime 60000\n", "bestmove g1f3\n",
+		}, []Summary{
+			{Elapsed: tick, Depth: value(2), Nodes: value(20), Limits: Limits{ClockMS: value(0), OpponentMS: value(32123), IncrementMS: value(2000), Depth: value(7), Nodes: value(4000)}},
+			{Elapsed: tick, Limits: Limits{ClockMS: value(31990), OpponentMS: value(1500), IncrementMS: value(0)}},
+			{Elapsed: tick, Limits: Limits{MoveTimeMS: value(60000)}},
+		}},
+		{"FEN and game reset", []string{
+			"position fen 8/4k3/8/8/8/8/8/4K3 b - - 0 12\ngo btime 900\n", "bestmove e7e6\n",
+			"position fen 8/4k3/8/8/8/8/8/4K3 b - - 0 12 moves e7e6\ngo wtime 800 btime 200\n", "bestmove e1e2\n",
+			"ucinewgame\ngo wtime 4000 btime 3000\n", "bestmove e2e4\n",
+			"position fen 8/4k3/8/8/8/8/8/4K3 w\ngo wtime 1\n", "bestmove e1e2\n",
+		}, []Summary{
+			{Elapsed: tick, Limits: Limits{ClockMS: value(900)}},
+			{Elapsed: tick, Limits: Limits{ClockMS: value(800), OpponentMS: value(200)}},
+			{Elapsed: tick}, {Elapsed: tick},
+		}},
+		{"ignore invalid limits", []string{
+			"position startpos\ngo wtime -1 winc btime 20 nodes 18446744073709551616 movetime 1.5 depth 3\n", "bestmove a2a3\n",
+		}, []Summary{{Elapsed: tick, Limits: Limits{OpponentMS: value(20), Depth: value(3)}}}},
 		{"time boundaries follow delimiters", []string{
 			"go ponder", "", "\n", "info nodes 31\nbestmove e2", "", "e4\n",
 		}, []Summary{{Elapsed: 3 * tick, Ponder: true, Nodes: value(31)}}},
@@ -73,7 +95,7 @@ func TestTranscripts(t *testing.T) {
 		{"partial and invalid numbers", []string{
 			"\t go\tdepth 10\r",
 			"info nodes 55 depth 4 time 11\rinfo depth -2 time 18446744073709551616 nodes 7x\ninfo depth nodes 51 time\ninfo time 1.5\nbestmove 0000\r",
-		}, []Summary{{Elapsed: tick, Depth: value(4), Nodes: value(51), TimeMS: value(11)}}},
+		}, []Summary{{Elapsed: tick, Depth: value(4), Nodes: value(51), TimeMS: value(11), Limits: Limits{Depth: value(10)}}}},
 		{"primary only", []string{
 			"go\n", "info depth 7 multipv 1 nodes 18446744073709551615 score cp 36 pv e2e4\n" +
 				"info depth 8 nodes 990 multipv 2\ninfo nodes 100 multipv\ninfo nodes 101 multipv x\n" +
@@ -136,6 +158,7 @@ func TestTranscripts(t *testing.T) {
 }
 
 func FuzzChunking(f *testing.F) {
+	f.Add("position startpos moves e2e4\ngo wtime 1234 btime 0 binc 2000\n", "bestmove e7e5\n")
 	f.Add("go ponder\n", "info depth 1 nodes 4\r\nbestmove e2e4\n")
 	f.Add("go\n", "info depth -1 nodes 18446744073709551616 time 0\ninfo string \xff\n")
 	f.Add("go\n", "info time 1 "+strings.Repeat(" ", maxInfoBytes)+"multipv 2\n")
@@ -155,7 +178,7 @@ func FuzzChunking(f *testing.F) {
 }
 
 func BenchmarkSearch(b *testing.B) {
-	in := []byte("go wtime 1000 btime 1000\n")
+	in := []byte("position startpos moves e2e4\ngo wtime 1000 btime 1000 winc 2000 binc 2000\n")
 	out, err := os.ReadFile("../../testdata/search.uci")
 	if err != nil {
 		b.Fatal(err)

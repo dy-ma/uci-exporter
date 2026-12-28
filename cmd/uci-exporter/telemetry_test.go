@@ -61,11 +61,11 @@ func TestCollectorRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := command(t, true, "search", fixture)
-	cmd.Args = slices.Insert(cmd.Args, 2, "--socket", path, "--engine=miso", "--version=51ee677")
+	cmd.Args = slices.Insert(cmd.Args, 2, "--socket", path, "--engine=miso", "--version=51ee677", "--game-type=blitz", "--time-control=3+2")
 	s := startCommand(t, cmd)
 	for range 2 {
 		c := listener(t, path)
-		if _, err := io.WriteString(s.in, "go\n"); err != nil {
+		if _, err := io.WriteString(s.in, "position startpos moves e2e4\ngo wtime 170000 btime 180000 winc 1000 binc 2000\n"); err != nil {
 			t.Fatal(err)
 		}
 		reply := make([]byte, len(want))
@@ -73,8 +73,9 @@ func TestCollectorRestart(t *testing.T) {
 			t.Fatalf("reply %q: %v", reply, err)
 		}
 		e := readEvent(t, c)
-		if e.Engine != "miso" || e.Version != "51ee677" || e.Dropped != 0 ||
-			e.Nodes == nil || *e.Nodes != 8318 || e.Depth == nil || *e.Depth != 3 || e.TimeMS == nil || *e.TimeMS != 20 {
+		if e.Engine != "miso" || e.Version != "51ee677" || e.GameType != "blitz" || e.TimeControl != "3+2" || e.Dropped != 0 ||
+			e.Limits.ClockMS.Number != 180000 || e.Limits.OpponentMS.Number != 170000 || e.Limits.IncrementMS.Number != 2000 ||
+			e.Nodes.Number != 8318 || e.Depth.Number != 3 || e.TimeMS.Number != 20 {
 			t.Fatalf("unexpected summary %+v", e)
 		}
 		c.Close()

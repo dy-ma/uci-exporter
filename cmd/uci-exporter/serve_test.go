@@ -77,12 +77,12 @@ func (c *runningCollector) scrape(t testing.TB) string {
 func (c *runningCollector) expect(t *testing.T, version string, count int) {
 	t.Helper()
 	want := []string{
-		fmt.Sprintf("uci_searches_total{engine=\"fixture\",mode=\"normal\",outcome=\"completed\",version=%q} %d\n", version, count),
-		fmt.Sprintf("uci_search_nodes_total{engine=\"fixture\",version=%q} %d\n", version, 8318*count),
-		fmt.Sprintf("uci_search_duration_seconds_count{engine=\"fixture\",version=%q} %d\n", version, count),
-		fmt.Sprintf("uci_search_reported_duration_seconds_bucket{engine=\"fixture\",version=%q,le=\"0.02\"} %d\n", version, count),
-		fmt.Sprintf("uci_search_depth_sum{engine=\"fixture\",version=%q} %d\n", version, 3*count),
-		fmt.Sprintf("uci_telemetry_dropped_total{engine=\"fixture\",version=%q} 0\n", version),
+		fmt.Sprintf("uci_searches_total{engine=\"fixture\",game_type=\"unknown\",mode=\"normal\",outcome=\"completed\",time_control=\"unknown\",version=%q} %d\n", version, count),
+		fmt.Sprintf("uci_search_nodes_total{engine=\"fixture\",game_type=\"unknown\",time_control=\"unknown\",version=%q} %d\n", version, 8318*count),
+		fmt.Sprintf("uci_search_duration_seconds_count{engine=\"fixture\",game_type=\"unknown\",time_control=\"unknown\",version=%q} %d\n", version, count),
+		fmt.Sprintf("uci_search_reported_duration_seconds_bucket{engine=\"fixture\",game_type=\"unknown\",time_control=\"unknown\",version=%q,le=\"0.02\"} %d\n", version, count),
+		fmt.Sprintf("uci_search_depth_sum{engine=\"fixture\",game_type=\"unknown\",time_control=\"unknown\",version=%q} %d\n", version, 3*count),
+		fmt.Sprintf("uci_telemetry_dropped_total{engine=\"fixture\",game_type=\"unknown\",time_control=\"unknown\",version=%q} 0\n", version),
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for {

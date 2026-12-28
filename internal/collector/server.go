@@ -42,7 +42,7 @@ func Serve(ctx context.Context, path, address string, diagnostics io.Writer) err
 		warned := false
 		done <- receiver.Receive(func(e ipc.Event) {
 			if !m.record(e) && !warned {
-				fmt.Fprintf(diagnostics, "uci-exporter: ignoring new engine/version pairs after %d identities\n", maxIdentities)
+				fmt.Fprintf(diagnostics, "uci-exporter: ignoring new label combinations after %d identities\n", maxIdentities)
 				warned = true
 			}
 		})

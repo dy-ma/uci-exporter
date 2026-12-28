@@ -32,11 +32,11 @@ func TestReceiveSkipsBadPackets(t *testing.T) {
 	defer d.close()
 	label := strings.Repeat("x", maxLabelBytes)
 	v := uci.Value{Present: true}
-	full := encodeBinary(&[MaxDatagram]byte{}, label, label, uci.Summary{Depth: v, Nodes: v, TimeMS: v}, 0)
+	full := encodeBinary(&[MaxDatagram]byte{}, Labels{label, label, label, label}, uci.Summary{Depth: v, Nodes: v, TimeMS: v, Limits: fullLimits(v)}, 0)
 	if len(full) != MaxDatagram {
 		t.Fatal("expected a maximum-size packet")
 	}
-	accepted := encodeBinary(&[MaxDatagram]byte{}, "accepted", "v1", uci.Summary{}, 0)
+	accepted := encodeBinary(&[MaxDatagram]byte{}, Labels{"accepted", "v1", "unknown", "unknown"}, uci.Summary{}, 0)
 	for _, pkt := range [][]byte{nil, full[:20], append(full, 0), append(full, make([]byte, 256)...), accepted} {
 		if err := d.send(pkt); err != nil {
 			t.Fatal(err)

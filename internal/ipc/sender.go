@@ -25,20 +25,18 @@ func validLabel(label string) bool {
 
 // Start launches delivery without opening or probing the socket on the caller.
 // Canceling ctx stops the worker without requiring a queue flush.
-func Start(ctx context.Context, path, engine, version string) (*Sender, error) {
+func Start(ctx context.Context, path string, labels Labels) (*Sender, error) {
 	if !validPath(path) {
 		return nil, errSocketPath
 	}
-	for _, label := range []string{engine, version} {
-		if !validLabel(label) {
-			return nil, errors.New("engine and version must each be 1-64 bytes of UTF-8")
-		}
+	if !labels.valid() {
+		return nil, errors.New("engine, version, game type and time control must each be 1-64 bytes of UTF-8")
 	}
 	s := &Sender{queue: make(chan uci.Summary, queueSize)}
 	go func() {
 		dest := newDestination(path)
 		defer dest.close()
-		s.run(ctx, engine, version, dest.send)
+		s.run(ctx, labels, dest.send)
 	}()
 	return s, nil
 }
@@ -52,7 +50,7 @@ func (s *Sender) Offer(summary uci.Summary) {
 	}
 }
 
-func (s *Sender) run(ctx context.Context, engine, version string, send func([]byte) error) {
+func (s *Sender) run(ctx context.Context, labels Labels, send func([]byte) error) {
 	var buf [MaxDatagram]byte
 	for {
 		select {
@@ -61,7 +59,7 @@ func (s *Sender) run(ctx context.Context, engine, version string, send func([]by
 		case summary := <-s.queue:
 			// Drops during this send stay pending for the next event.
 			dropped := s.dropped.Swap(0)
-			if send(encodeBinary(&buf, engine, version, summary, dropped)) != nil {
+			if send(encodeBinary(&buf, labels, summary, dropped)) != nil {
 				s.dropped.Add(dropped + 1)
 			}
 		}

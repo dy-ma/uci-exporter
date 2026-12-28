@@ -17,7 +17,7 @@ func TestBlockedSender(t *testing.T) {
 		s := &Sender{queue: make(chan uci.Summary, 1)}
 		started := make(chan Event)
 		release := make(chan error)
-		go s.run(ctx, "example", "dev", func(data []byte) error {
+		go s.run(ctx, Labels{"example", "dev", "rapid", "10+5"}, func(data []byte) error {
 			event, ok := Decode(data)
 			if !ok {
 				t.Errorf("invalid packet %x", data)
@@ -33,7 +33,7 @@ func TestBlockedSender(t *testing.T) {
 		}
 		check := func(id int64, lost uint64) {
 			t.Helper()
-			if event := <-started; event.ElapsedNS != id || event.Dropped != lost {
+			if event := <-started; event.Elapsed.Nanoseconds() != id || event.Dropped != lost {
 				t.Fatalf("attempt %+v, want search %d with %d drops", event, id, lost)
 			}
 		}
