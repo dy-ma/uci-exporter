@@ -89,20 +89,64 @@ removing a stale socket or choose a fresh path. The proxy tolerates a
 missing listener and resumes sending when one appears.
 
 Use the same build for `proxy` and `serve`. The socket carries only
-[binary search summaries](docs/design.md#binary-schema-2). The receiver
+[binary search summaries](docs/design.md#binary-schema-3). The receiver
 discards packets with an unsupported schema. See the
 [format comparison](docs/codec-benchmarks.md).
 
 Delivery is best effort. The proxy never waits to flush on exit, so
 aborted searches in particular can be undercounted. The collector keeps
-up to 256 distinct engine/version pairs per run. See the
+up to 256 distinct combinations of the four proxy labels per run. See the
 [metric contract](docs/design.md#prometheus-contract) and
 [collector checks](docs/collector-checks.md).
 
 The optional labels each default to `unknown` and accept 1–64 bytes of
-UTF-8. Both require `--socket` when specified. Use a filesystem path
+UTF-8. Each requires `--socket` when specified. Use a filesystem path
 up to 103 bytes on macOS or 107 on Linux. Paths beginning with `@`
 are unsupported. Invalid flags fail before the engine starts.
+
+## Game context and clocks
+
+Build from source for these features. The v0.1.0 release uses an older
+socket format. Upgrade the proxy and collector together between games.
+Mixed versions discard each other's summaries.
+
+If your client knows the game speed and starting clock, pass them when
+it launches the proxy.
+
+```sh
+./uci-exporter proxy --socket="$PWD/.uci-run/events.sock" \
+  --engine=miso --version=v1 --game-type=blitz --time-control=3+2 -- /path/to/miso
+```
+
+Every metric carries `engine`, `version`, `game_type` and `time_control`.
+These values stay fixed for the life of the proxy. If one process plays
+several time controls, launch a new proxy when the settings change or
+leave those flags unset. Use a small set of stable values. Avoid game
+IDs, player names and live clock readings in labels.
+
+The proxy observes both clocks and the moving side's increment from
+`go` when the preceding position identifies the turn. It converts
+milliseconds to seconds. It records fixed `movetime`, depth and node
+limits separately from the engine's results. A missing field contributes
+no sample. For example, `go movetime 60000` requests 60 seconds of work
+and tells us nothing about either player's remaining clock.
+
+To find the fraction of completed clocked searches that began with
+10 seconds or less remaining, group the histogram by starting clock.
+
+```promql
+sum by (engine, version, game_type, time_control) (
+  rate(uci_search_clock_seconds_bucket{le="10"}[5m])
+) / (
+  sum by (engine, version, game_type, time_control) (
+    rate(uci_search_clock_seconds_count[5m])
+  ) > 0
+)
+```
+
+Histograms summarize searches across games. They cannot reconstruct
+an individual game's clock history. Older series lack both game labels.
+Use `game_type=~".*"` and `time_control=~".*"` to include them.
 
 ## Development
 

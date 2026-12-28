@@ -9,6 +9,8 @@ type command uint8
 const (
 	unknown command = iota
 	goCommand
+	position
+	newGame
 	info
 	wantMove
 	bestmove
@@ -23,6 +25,11 @@ const (
 	nodes
 	timeMS
 	multiPV
+	whiteTime
+	blackTime
+	whiteInc
+	blackInc
+	moveTime
 )
 
 type fields struct {
@@ -50,6 +57,8 @@ type parser struct {
 	want         field
 	ponder, text bool
 	fields       fields
+	request      request
+	position     positionState
 }
 
 func (p *parser) feed(chunk []byte, accept func() bool, line func(*parser)) {
@@ -107,6 +116,10 @@ func (p *parser) endToken() {
 	switch p.kind {
 	case unknown:
 		switch string(token) {
+		case "position":
+			p.kind = position
+		case "ucinewgame":
+			p.kind = newGame
 		case "go":
 			p.kind = goCommand
 		case "bestmove":
@@ -123,10 +136,10 @@ func (p *parser) endToken() {
 	case wantMove:
 		// Require a move token, without imposing chess variant rules.
 		p.kind = bestmove
+	case position:
+		p.position.consume(token)
 	case goCommand:
-		if string(token) == "ponder" {
-			p.ponder = true
-		}
+		p.goToken(token)
 	case info:
 		p.infoToken(token)
 	}

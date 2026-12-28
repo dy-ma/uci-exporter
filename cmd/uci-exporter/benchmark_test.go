@@ -175,10 +175,10 @@ func receivedSearches(b *testing.B, server *runningCollector, socket string) int
 	if err := c.SetWriteDeadline(deadline); err != nil {
 		b.Fatal(err)
 	}
-	// Minimal schema 2 packet with zero elapsed time and drops. Write it
+	// Minimal schema 3 packet with zero elapsed time and drops. Write it
 	// directly so a full socket cannot silently drop the benchmark marker.
-	const marker = "UCI\x02\x00\x06\x03" + "\x00\x00\x00\x00\x00\x00\x00\x00" +
-		"\x00\x00\x00\x00\x00\x00\x00\x00" + "markerend"
+	const marker = "UCI\x03\x00\x00\x06\x03\x01\x01" + "\x00\x00\x00\x00\x00\x00\x00\x00" +
+		"\x00\x00\x00\x00\x00\x00\x00\x00" + "markerendab"
 	if _, err := c.Write([]byte(marker)); err != nil {
 		b.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func receivedSearches(b *testing.B, server *runningCollector, socket string) int
 		if strings.Contains(body, `uci_searches_total{engine="marker"`) {
 			// Scrape again after observing the marker. A collection in
 			// progress could have read the target series before the marker.
-			const prefix = `uci_searches_total{engine="unknown",mode="normal",outcome="completed",version="unknown"} `
+			const prefix = `uci_searches_total{engine="unknown",game_type="unknown",mode="normal",outcome="completed",time_control="unknown",version="unknown"} `
 			for line := range strings.Lines(server.scrape(b)) {
 				if n, ok := strings.CutPrefix(line, prefix); ok {
 					v, err := strconv.ParseFloat(strings.TrimSpace(n), 64)

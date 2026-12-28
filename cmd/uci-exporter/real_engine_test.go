@@ -144,9 +144,9 @@ func checkEngine(t *testing.T, path, name string, collect bool) {
 }
 
 func checkSearchMetrics(t *testing.T, c *runningCollector, name string, last map[string]uint64, elapsed time.Duration) {
-	id := fmt.Sprintf(`{engine=%q,version="smoke"}`, name)
+	id := fmt.Sprintf(`{engine=%q,game_type="unknown",time_control="unknown",version="smoke"}`, name)
 	want := map[string]float64{
-		fmt.Sprintf(`uci_searches_total{engine=%q,mode="normal",outcome="completed",version="smoke"}`, name): 1,
+		fmt.Sprintf(`uci_searches_total{engine=%q,game_type="unknown",mode="normal",outcome="completed",time_control="unknown",version="smoke"}`, name): 1,
 		"uci_search_nodes_total" + id:                     float64(last["nodes"]),
 		"uci_search_depth_sum" + id:                       float64(last["depth"]),
 		"uci_search_depth_count" + id:                     1,
